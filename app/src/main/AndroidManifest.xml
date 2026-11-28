@@ -53,6 +53,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 本地 HTTP 接口（端口 5488）的后台常驻服务，供其他 app 调用 -->
+        <service
+            android:name=".lan.LanApiService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Needed so we can grant the system Share sheet temporary read
              access to a picked image's local copy if we ever share the image
              itself (not just tag text). -->
