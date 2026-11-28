@@ -3,6 +3,7 @@
 package Shirakawa.LocalCueWord
 
 import Shirakawa.LocalCueWord.llm.*
+import Shirakawa.LocalCueWord.llm.DownloadProgress
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
