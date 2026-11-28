@@ -81,6 +81,36 @@ class OpenAiCompatEngine(
             }
         }
 
+        fun modelsUrl(base: String): String {
+            val b = base.trim().trimEnd('/')
+            return when {
+                b.endsWith("/chat/completions") -> b.removeSuffix("/chat/completions").trimEnd('/') + "/models"
+                b.endsWith("/v1") -> "$b/models"
+                else -> "$b/v1/models"
+            }
+        }
+
+        /** 读取后端有哪些模型（OpenAI 的 /v1/models，Ollama、llama-server、LM Studio 都支持）。在后台线程调用。 */
+        fun listModels(baseUrl: String, apiKey: String): Result<List<String>> = runCatching {
+            if (baseUrl.isBlank()) throw IOException("还没有填写接口地址")
+            val conn = (URI(modelsUrl(baseUrl)).toURL().openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/json")
+                apiKey.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("Authorization", "Bearer $it") }
+            }
+            try {
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IOException(describeError(code, body))
+                val data = MiniJson.parse(body).asObject()?.get("data").asList() ?: throw IOException("接口返回的格式不对")
+                data.mapNotNull { it.asObject()?.get("id").asString()?.takeIf { id -> id.isNotBlank() } }.distinct().sorted()
+            } finally {
+                conn.disconnect()
+            }
+        }
+
         fun jsonString(s: String): String {
             val sb = StringBuilder("\"")
             for (c in s) {

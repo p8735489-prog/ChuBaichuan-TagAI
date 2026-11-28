@@ -106,6 +106,14 @@ object LlmPrefs {
     fun device(c: Context): String = sp(c).getString("device", "auto") ?: "auto"
     fun source(c: Context): HfSource = HfSource.fromId(sp(c).getString("hf_source", HfSource.HF_MIRROR.id))
 
+    /** 用户选的下载线程数，实际生效值不会超过本机档位。 */
+    fun dlThreads(c: Context): Int {
+        val max = DeviceTier.maxThreads(c)
+        return sp(c).getInt("dl_threads", 8).coerceIn(1, max)
+    }
+
+    fun setDlThreads(c: Context, n: Int) = sp(c).edit().putInt("dl_threads", n).apply()
+
     /** local = 本地轻量助手，api = OpenAI 兼容接口 */
     fun mode(c: Context): String = if (sp(c).getString("chat_mode", "local") == "api") "api" else "local"
 
@@ -115,6 +123,33 @@ object LlmPrefs {
         val m = model(c).trim()
         if (m.isNotEmpty()) return m
         return HfApi.hostOf(baseUrl(c)).ifEmpty { baseUrl(c) }
+    }
+}
+
+/**
+ * 按芯片强度开放下载线程档位：
+ * 核心数多、内存大的机器才开放 16x / 24x，避免弱机同时开太多连接拖慢整机。
+ */
+object DeviceTier {
+    const val OPTIONS_TOP = 24
+
+    fun cores(): Int = Runtime.getRuntime().availableProcessors()
+
+    fun ramGb(c: Context): Double {
+        val am = c.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return 0.0
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem / (1024.0 * 1024.0 * 1024.0)
+    }
+
+    fun maxThreads(c: Context): Int = maxThreadsFor(cores(), ramGb(c))
+
+    /** 纯函数，方便测试：8 核 + 11.5GB 以上 → 24；8 核 + 7.5GB 以上 → 16；6 核以上 → 8；其余 4。 */
+    fun maxThreadsFor(cores: Int, ramGb: Double): Int = when {
+        cores >= 8 && ramGb >= 11.5 -> 24
+        cores >= 8 && ramGb >= 7.5 -> 16
+        cores >= 6 -> 8
+        else -> 4
     }
 }
 
@@ -190,7 +225,7 @@ object ChatSession {
 class GgufHub(private val app: Context) {
     val library = GgufLibrary(File(app.getExternalFilesDir(null) ?: app.filesDir, "gguf_models"))
     val client = HfClient()
-    private val downloader = GgufDownloader()
+    private val downloader = GgufDownloader(threads = { LlmPrefs.dlThreads(app) })
     private val io = Executors.newFixedThreadPool(2) { r -> Thread(r, "gguf-hub").apply { isDaemon = true } }
     private val cancelFlag = AtomicBoolean(false)
 
@@ -219,6 +254,10 @@ class GgufHub(private val app: Context) {
     var downloadLabel by mutableStateOf("")
     var progress by mutableStateOf<DownloadProgress?>(null)
     var downloadMessage by mutableStateOf<String?>(null)
+    var pausing by mutableStateOf(false)
+    var canResume by mutableStateOf(false)
+    private var lastRepo: String? = null
+    private var lastVariant: HfGgufVariant? = null
 
     var local by mutableStateOf<List<LocalGguf>>(emptyList())
     var importing by mutableStateOf(false)
@@ -310,6 +349,10 @@ class GgufHub(private val app: Context) {
     fun download(repoId: String, v: HfGgufVariant) {
         if (downloading) return
         downloading = true
+        pausing = false
+        canResume = false
+        lastRepo = repoId
+        lastVariant = v
         downloadLabel = "$repoId · ${v.label}"
         progress = null
         downloadMessage = null
@@ -326,13 +369,27 @@ class GgufHub(private val app: Context) {
                 is DownloadResult.Failure -> "❌ " + result.message
                 DownloadResult.Cancelled -> tr("⏸ 已暂停，已下载的部分会保留，再点下载会继续", "⏸ Paused. Partial data is kept; tap download to resume")
             }
+            canResume = result === DownloadResult.Cancelled || result is DownloadResult.Failure
             downloading = false
+            pausing = false
             progress = null
             local = library.list()
         }
     }
 
-    fun cancelDownload() = cancelFlag.set(true)
+    /** 暂停：立刻给界面反馈，下载线程最多 200ms 内停下（已下载的部分保留）。 */
+    fun cancelDownload() {
+        if (!downloading || pausing) return
+        pausing = true
+        cancelFlag.set(true)
+    }
+
+    /** 从上次暂停或失败的地方继续。 */
+    fun resume() {
+        val repo = lastRepo ?: return
+        val v = lastVariant ?: return
+        download(repo, v)
+    }
 
     fun refreshLocal() {
         io.execute { local = library.list() }
@@ -408,13 +465,15 @@ private fun <T> Segmented(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isEnabled: (T) -> Boolean = { true }
 ) {
     SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = option.first == selected,
                 onClick = { onSelect(option.first) },
+                enabled = isEnabled(option.first),
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 label = { Text(option.second, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
@@ -714,6 +773,7 @@ fun GgufHubSection() {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (hub.downloading || hub.downloadMessage != null) DownloadStatusCard(hub)
         if (hub.selectedRepo != null) RepoDetailCard(hub) else SearchCard(hub)
+        ThreadsCard()
         LocalModelsCard(hub)
         BackendCard()
         DeviceCard()
@@ -737,9 +797,14 @@ private fun DownloadStatusCard(hub: GgufHub) {
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            OutlinedButton(onClick = { hub.cancelDownload() }) { Text(tr("暂停", "Pause")) }
+            OutlinedButton(onClick = { hub.cancelDownload() }, enabled = !hub.pausing) {
+                Text(if (hub.pausing) tr("正在暂停…", "Pausing…") else tr("暂停", "Pause"))
+            }
         } else {
             Text(hub.downloadMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+            if (hub.canResume) {
+                FilledTonalButton(onClick = { hub.resume() }) { Text(tr("继续下载", "Resume")) }
+            }
         }
     }
 }
@@ -793,6 +858,32 @@ private fun BackendCard() {
                 "Note: the key is only sent to the address above and stored on this device."
             ),
             style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ThreadsCard() {
+    val context = LocalContext.current
+    val max = remember { DeviceTier.maxThreads(context) }
+    val cores = remember { DeviceTier.cores() }
+    val ram = remember { DeviceTier.ramGb(context) }
+    var chosen by remember { mutableStateOf(LlmPrefs.dlThreads(context)) }
+    SectionCard(tr("下载线程", "Download threads"), Icons.Filled.CloudDownload) {
+        val options = if (max >= 8) listOf(8, 16, 24) else listOf(4)
+        Segmented(
+            options = options.map { it to "${it}x" },
+            selected = chosen,
+            onSelect = { chosen = it; LlmPrefs.setDlThreads(context, it) },
+            isEnabled = { it <= max }
+        )
+        Text(
+            tr(
+                "本机 $cores 核 · ${"%.1f".format(ram)} GB 内存，最多开放 ${max}x。线程越多越快，但可能被镜像站限速；下载出错就调低一档。",
+                "This device: $cores cores · ${"%.1f".format(ram)} GB RAM, up to ${max}x. More threads is faster but mirrors may throttle; lower it if downloads fail."
+            ),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
