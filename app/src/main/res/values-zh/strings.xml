@@ -552,4 +552,24 @@
     <string name="copy_tag_positive">复制标签</string>
     <string name="copy_tag_negative">复制反向</string>
     <string name="copy_tag_translation">复制翻译</string>
+    <string name="lan_api_channel_name">本地接口服务</string>
+    <string name="lan_api_notify_title">本地接口服务</string>
+    <string name="lan_api_notify_starting">正在启动…</string>
+    <string name="lan_api_notify_running_lan">局域网运行中：%1$s</string>
+    <string name="lan_api_notify_running_local">仅本机运行中，端口 %1$d</string>
+    <string name="lan_api_notify_failed">启动失败，端口 %1$d 可能被占用</string>
+    <string name="lan_api_notify_stop">停止服务</string>
+    <string name="lan_api_card_title">本地 HTTP 接口</string>
+    <string name="lan_api_card_summary">让其他 app 通过 HTTP（端口 5488）调用反推打标，可后台常驻运行。</string>
+    <string name="lan_api_switch_enable">启用 HTTP 接口</string>
+    <string name="lan_api_switch_lan">允许局域网访问</string>
+    <string name="lan_api_switch_lan_hint">关闭时只接受本机访问；开启后同一网络下的设备需要携带口令。</string>
+    <string name="lan_api_address_label">访问地址</string>
+    <string name="lan_api_token_label">口令（X-Token）</string>
+    <string name="lan_api_copy_address">复制地址</string>
+    <string name="lan_api_copy_token">复制口令</string>
+    <string name="lan_api_regen_token">重新生成口令</string>
+    <string name="lan_api_copied">已复制</string>
+    <string name="lan_api_status_on">已启用 · 端口 %1$d</string>
+    <string name="lan_api_status_off">未启用</string>
 </resources>

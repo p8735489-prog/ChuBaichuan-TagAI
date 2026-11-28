@@ -167,6 +167,11 @@ import Shirakawa.LocalCueWord.ml.ModelRegistry
 import Shirakawa.LocalCueWord.ml.DeviceCapability
 import Shirakawa.LocalCueWord.ml.WorkflowEngine
 import Shirakawa.LocalCueWord.ml.WorkflowEngine.StepType
+import Shirakawa.LocalCueWord.lan.LanApiPrefs
+import Shirakawa.LocalCueWord.lan.LanApiService
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import Shirakawa.LocalCueWord.ml.PromptWeightMapper
 import androidx.compose.material.icons.filled.AccountTree
 import Shirakawa.LocalCueWord.ui.components.MorphingBlobLoader
@@ -693,6 +698,8 @@ class MainActivity : ComponentActivity() {
         runCatching { enableEdgeToEdge() }
         engine = TaggerEngine(applicationContext)
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // 本地 HTTP 接口：用户开启过则随 app 启动恢复后台服务
+        if (LanApiPrefs.isEnabled(this)) LanApiService.apply(this)
         engine.highPerformanceMode = prefs.getString(KEY_HIGH_PERFORMANCE_MODE, DEFAULT_PERF_MODE) ?: DEFAULT_PERF_MODE
         // 精准模式：YOLO11n 检测引擎（按用户设置选择 NNAPI/CPU）
         detEngine = DetEngine(applicationContext)
@@ -3020,6 +3027,7 @@ fun TaggerScreen(
                         }
                     },
                     actions = {
+                        SettingsActionButton(onClick = { selectedMainTab = 3 })
                         Box {
                             var menuExpanded by remember { mutableStateOf(false) }
                             IconButton(
@@ -3109,6 +3117,7 @@ fun TaggerScreen(
                             fontWeight = FontWeight.Bold
                         )
                     },
+                    actions = { SettingsActionButton(onClick = { selectedMainTab = 3 }) },
                     scrollBehavior = topBarScrollBehavior,
                     colors = TopAppBarDefaults.mediumTopAppBarColors(
                         containerColor = Color.Transparent,
@@ -3144,6 +3153,7 @@ fun TaggerScreen(
                                 contentDescription = stringResource(R.string.ai_model_import_file)
                             )
                         }
+                        SettingsActionButton(onClick = { selectedMainTab = 3 })
                     },
                     scrollBehavior = topBarScrollBehavior,
                     colors = TopAppBarDefaults.mediumTopAppBarColors(
@@ -3151,7 +3161,20 @@ fun TaggerScreen(
                         scrolledContainerColor = Color.Transparent
                     )
                 )
+                4 -> TopAppBar(
+                    title = { Text(chatTabLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
+                    actions = { SettingsActionButton(onClick = { selectedMainTab = 3 }) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    )
+                )
                 3 -> MediumTopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { selectedMainTab = 0 }) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = null)
+                        }
+                    },
                     title = {
                         Text(
                             stringResource(R.string.settings_title),
@@ -3172,13 +3195,13 @@ fun TaggerScreen(
             IosMorphingSegmentedControl(
                 options = listOf(
                     Triple("0", stringResource(R.string.main_tab_recognition), Icons.Filled.AutoAwesome),
+                    Triple("4", chatTabLabel(), ChatTabIcon),
                     Triple("1", stringResource(R.string.main_tab_records), Icons.Filled.History),
-                    Triple("2", stringResource(R.string.main_tab_models), Icons.Filled.Memory),
-                    Triple("3", stringResource(R.string.settings_title), Icons.Filled.Settings)
+                    Triple("2", stringResource(R.string.main_tab_models), Icons.Filled.Memory)
                 ),
                 current = selectedMainTab.toString(),
                 onSelect = { tabValue ->
-                    selectedMainTab = tabValue.toIntOrNull()?.coerceIn(0, 3) ?: 0
+                    selectedMainTab = tabValue.toIntOrNull()?.coerceIn(0, 4) ?: 0
                 },
                 tabBarOpacity = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 0.58f,
                 modifier = Modifier
@@ -3188,7 +3211,22 @@ fun TaggerScreen(
             )
         }
     ) { padding ->
-        Column(
+        if (selectedMainTab == 4) {
+            // 对话页自带 LazyColumn，不能放进外层 verticalScroll（无限高度会崩溃），所以单独渲染。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 14.dp)
+            ) {
+                ChatTabScreen(
+                    onOpenModels = {
+                        ChatSession.modelSection = 1
+                        selectedMainTab = 2
+                    }
+                )
+            }
+        } else Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -3266,6 +3304,13 @@ fun TaggerScreen(
             ) { tab ->
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (tab == 0) {
+            HomeQuickActions(
+                onChat = { selectedMainTab = 4 },
+                onModels = {
+                    ChatSession.modelSection = 1
+                    selectedMainTab = 2
+                }
+            )
             // Image preview — big, rounded, Pixel-style surface
             Card(
                 modifier = Modifier
@@ -4422,6 +4467,12 @@ fun TaggerScreen(
             }
 
             if (tab == 2) {
+                ModelSectionSwitch()
+            }
+            if (tab == 2 && ChatSession.modelSection == 1) {
+                GgufHubSection()
+            }
+            if (tab == 2 && ChatSession.modelSection == 0) {
                 // ===== 融合模型页面：设备能力 + 下载源/导入 + 分类模型列表 =====
                 // modelCatalog / deviceReport 已提升到 TaggerScreen 顶层共享
                 val installedIds = remember(modelCatalog, aiModels, modelCatalogRefreshKey) {
@@ -4679,7 +4730,9 @@ private fun IosMorphingSegmentedControl(
     tabBarOpacity: Float = 0.58f
 ) {
     if (options.isEmpty()) return
-    val selectedIndex = options.indexOfFirst { it.first == current }.coerceAtLeast(0)
+    val rawIndex = options.indexOfFirst { it.first == current }
+    val hasSelection = rawIndex >= 0
+    val selectedIndex = rawIndex.coerceAtLeast(0)
     val hapticFeedback = LocalHapticFeedback.current
 
     BoxWithConstraints(
@@ -4703,12 +4756,12 @@ private fun IosMorphingSegmentedControl(
                 .fillMaxHeight()
                 .padding(horizontal = 2.dp)
                 .clip(RoundedCornerShape(21.dp))
-                .background(MaterialTheme.colorScheme.primary)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = if (hasSelection) 1f else 0f))
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEachIndexed { index, option ->
-                val selected = index == selectedIndex
+                val selected = hasSelection && index == selectedIndex
                 val itemInteractionSource = remember { MutableInteractionSource() }
                 val itemPressed by itemInteractionSource.collectIsPressedAsState()
                 val itemScale by animateFloatAsState(
@@ -8219,9 +8272,180 @@ fun SettingsPage(
             selectedDetModelName = selectedDetModelName,
             selectedSegModelName = selectedSegModelName
         )
+        LanApiSettingsCard()
         FileManagerEntryCard(
             onOpenFileManager = onOpenFileManager
         )
+    }
+}
+
+/**
+ * 设置页里的"本地 HTTP 接口"卡片：启用后台服务（端口 5488），可选允许局域网访问。
+ * 配置直接读写 SharedPreferences，变更后同步启停/重启 LanApiService。
+ */
+@Composable
+private fun LanApiSettingsCard() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(LanApiPrefs.isEnabled(context)) }
+    var allowLan by remember { mutableStateOf(LanApiPrefs.allowLan(context)) }
+    var token by remember { mutableStateOf(LanApiPrefs.token(context)) }
+    var tokenVisible by remember { mutableStateOf(false) }
+    // 服务可能在别处被停止（通知栏"停止服务"、Android 15 的 6 小时超时），
+    // 它会把开关写回 false，这里监听变化让卡片状态与实际一致。
+    DisposableEffect(Unit) {
+        val sp = LanApiPrefs.prefs(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key == LanApiPrefs.KEY_ENABLED) enabled = p.getBoolean(key, false)
+        }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { sp.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    // 开关切换时重新取一次 IP（Wi-Fi 可能已经切换过网络）
+    val lanIp = remember(enabled, allowLan) { LanApiPrefs.localIpv4Addresses().firstOrNull() }
+    val host = if (allowLan) (lanIp ?: "127.0.0.1") else "127.0.0.1"
+    val address = "http://$host:${LanApiPrefs.PORT}"
+
+    fun syncService() {
+        if (enabled) LanApiService.apply(context) else LanApiService.stop(context)
+    }
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = themedCardColors(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.lan_api_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (enabled) stringResource(R.string.lan_api_status_on, LanApiPrefs.PORT)
+                        else stringResource(R.string.lan_api_status_off),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (enabled) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.lan_api_switch_enable),
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { v ->
+                        enabled = v
+                        LanApiPrefs.prefs(context).edit().putBoolean(LanApiPrefs.KEY_ENABLED, v).apply()
+                        syncService()
+                    }
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.lan_api_switch_lan))
+                    Text(
+                        stringResource(R.string.lan_api_switch_lan_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = allowLan,
+                    enabled = enabled,
+                    onCheckedChange = { v ->
+                        allowLan = v
+                        LanApiPrefs.prefs(context).edit().putBoolean(LanApiPrefs.KEY_ALLOW_LAN, v).apply()
+                        // 绑定地址变化，需要重启服务才生效
+                        syncService()
+                    }
+                )
+            }
+
+            if (enabled) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.lan_api_address_label),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(address, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { copyTextToClipboard(context, address, "lan_api_address") }) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.lan_api_copy_address),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.lan_api_token_label),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        // 口令默认打码，避免截图或旁人看屏幕时泄露；复制按钮仍复制完整口令
+                        Text(
+                            if (tokenVisible) token
+                            else if (token.length > 8) token.take(4) + "••••••••" + token.takeLast(4)
+                            else "••••••••",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                        Icon(
+                            if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { copyTextToClipboard(context, token, "lan_api_token") }) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.lan_api_copy_token),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                TextButton(
+                    onClick = {
+                        token = LanApiPrefs.regenerateToken(context)
+                        syncService()
+                    },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(stringResource(R.string.lan_api_regen_token))
+                }
+            }
+        }
     }
 }
 

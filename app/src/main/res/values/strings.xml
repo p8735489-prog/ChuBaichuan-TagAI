@@ -566,4 +566,24 @@
     <string name="copy_tag_positive">Copy tags</string>
     <string name="copy_tag_negative">Copy negative</string>
     <string name="copy_tag_translation">Copy translation</string>
+    <string name="lan_api_channel_name">Local API service</string>
+    <string name="lan_api_notify_title">Local API service</string>
+    <string name="lan_api_notify_starting">Starting…</string>
+    <string name="lan_api_notify_running_lan">Running on LAN: %1$s</string>
+    <string name="lan_api_notify_running_local">Running on this device only, port %1$d</string>
+    <string name="lan_api_notify_failed">Failed to start, port %1$d may be in use</string>
+    <string name="lan_api_notify_stop">Stop</string>
+    <string name="lan_api_card_title">Local HTTP API</string>
+    <string name="lan_api_card_summary">Lets other apps call tagging over HTTP on port 5488. Runs in the background.</string>
+    <string name="lan_api_switch_enable">Enable HTTP API</string>
+    <string name="lan_api_switch_lan">Allow LAN access</string>
+    <string name="lan_api_switch_lan_hint">Off: this device only. On: other devices on the same Wi-Fi need the token.</string>
+    <string name="lan_api_address_label">Address</string>
+    <string name="lan_api_token_label">Token (X-Token)</string>
+    <string name="lan_api_copy_address">Copy address</string>
+    <string name="lan_api_copy_token">Copy token</string>
+    <string name="lan_api_regen_token">Regenerate token</string>
+    <string name="lan_api_copied">Copied</string>
+    <string name="lan_api_status_on">Enabled · port %1$d</string>
+    <string name="lan_api_status_off">Disabled</string>
 </resources>
