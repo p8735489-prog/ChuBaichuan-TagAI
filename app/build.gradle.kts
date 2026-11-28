@@ -13,8 +13,8 @@ android {
         applicationId = "Shirakawa.LocalCueWord"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30604000
-        versionName = "3.6.4"
+        versionCode = 30700000
+        versionName = "3.7.0"
     }
 
     signingConfigs {

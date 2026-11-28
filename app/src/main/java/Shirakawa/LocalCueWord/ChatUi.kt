@@ -8,6 +8,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
@@ -54,6 +56,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -100,6 +106,9 @@ object LlmPrefs {
     fun device(c: Context): String = sp(c).getString("device", "auto") ?: "auto"
     fun source(c: Context): HfSource = HfSource.fromId(sp(c).getString("hf_source", HfSource.HF_MIRROR.id))
 
+    /** local = 本地轻量助手，api = OpenAI 兼容接口 */
+    fun mode(c: Context): String = if (sp(c).getString("chat_mode", "local") == "api") "api" else "local"
+
     fun putString(c: Context, key: String, value: String) = sp(c).edit().putString(key, value).apply()
 
     fun backendName(c: Context): String {
@@ -117,6 +126,12 @@ object ChatSession {
     /** 模型页当前显示哪一块：0 = 反推模型，1 = GGUF 对话模型。 */
     var modelSection by mutableStateOf(0)
 
+    /** 对话模式："local" 本地轻量助手 / "api" OpenAI 兼容接口。 */
+    var mode by mutableStateOf("local")
+
+    /** 对话里选中的待反推图片。 */
+    var pendingImage by mutableStateOf<android.net.Uri?>(null)
+
     private var controller: ChatController? = null
     private var hubController: GgufHub? = null
 
@@ -128,22 +143,45 @@ object ChatSession {
     fun chat(context: Context): ChatController {
         controller?.let { return it }
         val app = context.applicationContext
-        val engine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) })
+        val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) })
+        val liteEngine = LocalLiteEngine()
+        mode = LlmPrefs.mode(app)
         val hub = hub(app)
         val source = { LlmPrefs.source(app) }
         val tools = listOf(
             SearchModelsTool(hub.client, source),
             ListModelFilesTool(hub.client, source),
-            ListLocalModelsTool(hub.library)
+            ListLocalModelsTool(hub.library),
+            CurrentTimeTool(),
+            TagImageTool(app) { pendingImage }
         )
         val c = ChatController(
-            engineProvider = { engine },
+            engineProvider = { if (mode == "api") apiEngine else liteEngine },
             agentTools = tools,
             onChange = { state = it }
         )
         controller = c
-        if (LlmPrefs.baseUrl(app).isNotBlank()) c.markReady(LlmPrefs.backendName(app))
+        applyReady(c, app)
         return c
+    }
+
+    private fun applyReady(c: ChatController, app: Context) {
+        if (mode == "local") c.markReady("本地轻量助手")
+        else if (LlmPrefs.baseUrl(app).isNotBlank()) c.markReady(LlmPrefs.backendName(app))
+        else c.unloadModel()
+    }
+
+    /** 切换模式或改了后端配置之后，刷新“是否可用”的状态。 */
+    fun refreshReady(context: Context) {
+        val app = context.applicationContext
+        applyReady(chat(app), app)
+    }
+
+    fun setMode(context: Context, newMode: String) {
+        val app = context.applicationContext
+        mode = newMode
+        LlmPrefs.putString(app, "chat_mode", newMode)
+        refreshReady(app)
     }
 }
 
@@ -344,15 +382,42 @@ fun SettingsActionButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
+private fun SectionCard(title: String, icon: ImageVector? = null, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (icon != null) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
             content()
+        }
+    }
+}
+
+/** Material 3 单选分段按钮。 */
+@Composable
+private fun <T> Segmented(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option.first == selected,
+                onClick = { onSelect(option.first) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                label = { Text(option.second, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            )
         }
     }
 }
@@ -364,48 +429,48 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
     val context = LocalContext.current
     val controller = remember { ChatSession.chat(context) }
     val state = ChatSession.state
+    val mode = ChatSession.mode
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val lastLength = state.messages.lastOrNull()?.content?.length ?: 0
+    val imageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) ChatSession.pendingImage = uri
+    }
 
     LaunchedEffect(state.messages.size, lastLength) {
         if (state.messages.isNotEmpty()) listState.scrollToItem(state.messages.size - 1)
     }
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
-        // 顶部：当前后端 + 清空
+        // 顶部：本地 / API 切换 + 清空
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onOpenModels() }
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(
-                        text = if (state.loadedModelName != null) "OpenAI-compatible · ${state.loadedModelName}" else tr("未连接模型", "No model connected"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = tr("点这里去【模型】页配置 / 下载", "Tap to configure / download in Models"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            Segmented(
+                options = listOf("local" to tr("本地轻量", "Local lite"), "api" to "API"),
+                selected = mode,
+                onSelect = { if (!state.isGenerating) ChatSession.setMode(context, it) },
+                modifier = Modifier.weight(1f)
+            )
             IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
                 Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
             }
         }
+        Text(
+            text = if (mode == "local") tr("本地轻量助手 · 不用大模型，也能搜模型、反推图片、查时间", "Local lite assistant · search models, tag images, check time")
+            else (state.loadedModelName?.let { "OpenAI-compatible · $it" } ?: tr("API 模式 · 还没有配置后端", "API mode · no backend yet")),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (state.messages.isEmpty()) {
-                ChatEmptyState(onPick = { input = it })
+                ChatEmptyState(mode = mode, onPick = { input = it })
             } else {
                 LazyColumn(
                     state = listState,
@@ -418,7 +483,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             }
         }
 
-        if (state.loadedModelName == null) {
+        if (mode == "api" && state.loadedModelName == null) {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 shape = RoundedCornerShape(16.dp),
@@ -426,7 +491,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        tr("还没有配置对话后端。填入 API 地址（局域网的 llama-server / Ollama 等）后就能聊天。", "No chat backend yet. Enter an OpenAI-compatible API address to start."),
+                        tr("还没有配置 API。填入地址（局域网的 llama-server / Ollama，或云端接口）后就能聊天。", "No API configured yet. Enter an OpenAI-compatible address to chat."),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )
@@ -435,16 +500,32 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             }
         }
 
+        if (ChatSession.pendingImage != null) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                AssistChip(
+                    onClick = { ChatSession.pendingImage = null },
+                    label = { Text(tr("已选图片，点击移除", "Image attached · tap to remove")) },
+                    trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                )
+            }
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            IconButton(
+                onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                enabled = !state.isGenerating
+            ) {
+                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image"))
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(tr("问我：搜 qwen 的 GGUF 模型…", "Ask: find qwen GGUF models…")) },
+                placeholder = { Text(tr("问我：搜 qwen3 的 GGUF 模型…", "Ask: find qwen3 GGUF models…")) },
                 maxLines = 4,
                 shape = RoundedCornerShape(24.dp)
             )
@@ -454,8 +535,13 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                 }
             } else {
                 Button(
-                    onClick = { if (controller.send(input)) input = "" },
-                    enabled = input.isNotBlank() && !state.isLoadingModel,
+                    onClick = {
+                        val hasImage = ChatSession.pendingImage != null
+                        var text = input.ifBlank { if (hasImage) "反推这张图" else "" }
+                        if (hasImage && mode == "api") text += "\n（已选图片，可以用 tag_image 工具反推）"
+                        if (controller.send(text)) input = ""
+                    },
+                    enabled = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel,
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Icon(Icons.Filled.Send, contentDescription = tr("发送", "Send"))
@@ -466,28 +552,45 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
 }
 
 @Composable
-private fun ChatEmptyState(onPick: (String) -> Unit) {
+private fun ChatEmptyState(mode: String, onPick: (String) -> Unit) {
+    // 进入页面时算一次：同一次浏览里问候语不会跳
+    val greeting = remember {
+        Greeting.compute(java.time.LocalDateTime.now(), java.util.Locale.getDefault().language)
+    }
     Column(
-        modifier = Modifier.fillMaxSize().padding(8.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("💬", style = MaterialTheme.typography.displaySmall)
-        Spacer(Modifier.height(8.dp))
-        Text(tr("和助手聊聊，或者让它帮你找模型", "Chat, or let the assistant find models for you"), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
         Text(
-            tr("它会按标签搜索 Hugging Face 的 GGUF 模型，并看你本地已有哪些", "It searches GGUF models on Hugging Face by tag and checks what you already have"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            greeting.headline,
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(12.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(
-                tr("搜索带 qwen3 标签的 GGUF 小模型", "Find small GGUF models tagged qwen3"),
-                tr("有哪些 text-generation 模型下载量最高？", "Most downloaded text-generation GGUF models?"),
-                tr("我本地已经有哪些模型？", "Which models do I have locally?")
-            ).forEach { s ->
+        Spacer(Modifier.height(6.dp))
+        Text(
+            greeting.subline,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(20.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val picks = if (mode == "local") listOf(
+                tr("搜索 qwen3 标签的 GGUF 模型", "Find qwen3 GGUF models"),
+                tr("text-generation 下载量最高的模型", "Top text-generation models"),
+                tr("我本地有哪些模型", "Which models do I have"),
+                tr("现在几点", "What time is it")
+            ) else listOf(
+                tr("帮我找适合手机跑的小参数 GGUF 模型", "Find small GGUF models for a phone"),
+                tr("qwen3 有哪些量化版本？", "Which quantizations does qwen3 have?"),
+                tr("我本地有哪些模型", "Which models do I have")
+            )
+            picks.forEach { s ->
                 AssistChip(onClick = { onPick(s) }, label = { Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis) })
             }
         }
@@ -589,18 +692,11 @@ private fun BubbleCard(
 
 @Composable
 fun ModelSectionSwitch() {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        FilterChip(
-            selected = ChatSession.modelSection == 0,
-            onClick = { ChatSession.modelSection = 0 },
-            label = { Text(tr("反推模型", "Tagger models")) }
-        )
-        FilterChip(
-            selected = ChatSession.modelSection == 1,
-            onClick = { ChatSession.modelSection = 1 },
-            label = { Text(tr("GGUF 对话模型", "GGUF chat models")) }
-        )
-    }
+    Segmented(
+        options = listOf(0 to tr("反推模型", "Tagger models"), 1 to tr("GGUF 对话模型", "GGUF chat models")),
+        selected = ChatSession.modelSection,
+        onSelect = { ChatSession.modelSection = it }
+    )
 }
 
 // ───────────────────────── 模型页：GGUF 区块（放在外层滚动容器里，所以不用 LazyColumn） ─────────────────────────
@@ -617,16 +713,16 @@ fun GgufHubSection() {
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (hub.downloading || hub.downloadMessage != null) DownloadStatusCard(hub)
-        BackendCard()
-        DeviceCard()
         if (hub.selectedRepo != null) RepoDetailCard(hub) else SearchCard(hub)
         LocalModelsCard(hub)
+        BackendCard()
+        DeviceCard()
     }
 }
 
 @Composable
 private fun DownloadStatusCard(hub: GgufHub) {
-    SectionCard(if (hub.downloading) tr("正在下载", "Downloading") else tr("下载结果", "Download result")) {
+    SectionCard(if (hub.downloading) tr("正在下载", "Downloading") else tr("下载结果", "Download result"), Icons.Filled.CloudDownload) {
         if (hub.downloading) {
             val p = hub.progress
             Text(hub.downloadLabel, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -651,13 +747,12 @@ private fun DownloadStatusCard(hub: GgufHub) {
 @Composable
 private fun BackendCard() {
     val context = LocalContext.current
-    val controller = remember { ChatSession.chat(context) }
     var url by remember { mutableStateOf(LlmPrefs.baseUrl(context)) }
     var key by remember { mutableStateOf(LlmPrefs.apiKey(context)) }
     var model by remember { mutableStateOf(LlmPrefs.model(context)) }
     var saved by remember { mutableStateOf<String?>(null) }
 
-    SectionCard(tr("对话后端（API）", "Chat backend (API)")) {
+    SectionCard(tr("对话 API 后端", "Chat API backend"), Icons.Filled.Chat) {
         Text(
             tr(
                 "填任意 OpenAI 兼容接口：电脑或另一台手机上的 llama-server、Ollama、LM Studio，或云端 API。",
@@ -687,13 +782,9 @@ private fun BackendCard() {
             LlmPrefs.putString(context, "base_url", url.trim())
             LlmPrefs.putString(context, "model", model.trim())
             LlmPrefs.putString(context, "api_key", key.trim())
-            if (url.isNotBlank()) {
-                controller.markReady(LlmPrefs.backendName(context))
-                saved = tr("✅ 已保存，去【对话】页试试", "✅ Saved. Try it in Chat")
-            } else {
-                controller.unloadModel()
-                saved = tr("已清除后端配置", "Backend cleared")
-            }
+            ChatSession.refreshReady(context)
+            saved = if (url.isNotBlank()) tr("✅ 已保存，在【对话】页切到 API 就能用", "✅ Saved. Switch to API in Chat")
+            else tr("已清除后端配置", "Backend cleared")
         }) { Text(tr("保存", "Save")) }
         saved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Text(
@@ -711,16 +802,12 @@ private fun BackendCard() {
 private fun DeviceCard() {
     val context = LocalContext.current
     var device by remember { mutableStateOf(LlmPrefs.device(context)) }
-    SectionCard(tr("推理设备（本地模型）", "Inference device (local)")) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("auto" to tr("自动", "Auto"), "cpu" to "CPU", "gpu" to "GPU", "npu" to "NPU").forEach { (id, label) ->
-                FilterChip(
-                    selected = device == id,
-                    onClick = { device = id; LlmPrefs.putString(context, "device", id) },
-                    label = { Text(label) }
-                )
-            }
-        }
+    SectionCard(tr("推理设备（本地模型）", "Inference device (local)"), Icons.Filled.Settings) {
+        Segmented(
+            options = listOf("auto" to tr("自动", "Auto"), "cpu" to "CPU", "gpu" to "GPU", "npu" to "NPU"),
+            selected = device,
+            onSelect = { device = it; LlmPrefs.putString(context, "device", it) }
+        )
         Text(
             tr(
                 "偏好会保存下来，等本机推理引擎接入后用于选择 CPU / GPU / NPU。目前这个版本还没有内置本机推理引擎，对话走上面的 API 后端；下载的 GGUF 文件先存好。",
@@ -734,16 +821,15 @@ private fun DeviceCard() {
 
 @Composable
 private fun SearchCard(hub: GgufHub) {
-    SectionCard(tr("下载 GGUF 模型", "Download GGUF models")) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HfSource.values().forEach { s ->
-                FilterChip(
-                    selected = hub.source == s,
-                    onClick = { hub.changeSource(s) },
-                    label = { Text(if (s == HfSource.HF_MIRROR) tr("hf-mirror 镜像", "hf-mirror") else "Hugging Face") }
-                )
-            }
-        }
+    SectionCard(tr("搜索并下载 GGUF 模型", "Search & download GGUF"), Icons.Filled.Search) {
+        Segmented(
+            options = listOf(
+                HfSource.HF_MIRROR to tr("hf-mirror 镜像", "hf-mirror"),
+                HfSource.HUGGING_FACE to "Hugging Face"
+            ),
+            selected = hub.source,
+            onSelect = { hub.changeSource(it) }
+        )
         OutlinedTextField(
             value = hub.tagInput, onValueChange = { hub.tagInput = it }, singleLine = true,
             label = { Text(tr("标签（空格或逗号分隔）", "Tags (space or comma separated)")) },
@@ -760,15 +846,15 @@ private fun SearchCard(hub: GgufHub) {
             label = { Text(tr("关键词（可选）", "Keyword (optional)")) },
             modifier = Modifier.fillMaxWidth()
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
+        Segmented(
+            options = listOf(
                 HfSort.DOWNLOADS to tr("下载量", "Downloads"),
                 HfSort.LIKES to tr("点赞", "Likes"),
                 HfSort.RECENT to tr("最新", "Recent")
-            ).forEach { (s, label) ->
-                FilterChip(selected = hub.sort == s, onClick = { hub.sort = s }, label = { Text(label) })
-            }
-        }
+            ),
+            selected = hub.sort,
+            onSelect = { hub.sort = it }
+        )
         Button(onClick = { hub.search() }, enabled = !hub.searching, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
@@ -858,7 +944,7 @@ private fun LocalModelsCard(hub: GgufHub) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) hub.importUri(context, uri)
     }
-    SectionCard(tr("已下载 / 已导入", "Downloaded / imported")) {
+    SectionCard(tr("已下载 / 已导入", "Downloaded / imported"), Icons.Filled.FileOpen) {
         OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }, enabled = !hub.importing) {
             Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))

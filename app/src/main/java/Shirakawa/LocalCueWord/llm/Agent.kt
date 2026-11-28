@@ -303,7 +303,7 @@ class AgentRunner(
         const val MAX_OBSERVATION = 3000
 
         fun systemPrompt(tools: List<AgentTool>): String = buildString {
-            append("你是楚白川里的助手，帮用户找 GGUF 模型、管理本地模型。用中文回答。\n")
+            append("你是楚白川里的助手，帮用户找 GGUF 模型、管理本地模型、反推图片的 tag、查询当前时间。用中文回答。\n")
             append("你可以使用下面的工具（都是只读的）：\n")
             tools.forEach { append("- ").append(it.name).append(": ").append(it.description).append('\n') }
             append("\n需要查询时，严格按这个格式输出，写完 Action Input 就停止，等待 Observation：\n")
