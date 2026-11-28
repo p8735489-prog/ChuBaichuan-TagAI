@@ -54,9 +54,43 @@ class GgufDownloader(
     private val authHeader: () -> String? = { null },
     private val urlFor: (HfSource, String, String) -> String = { s, repo, path -> HfApi.resolveUrl(s, repo, path) },
     private val retryDelayMs: Long = 1500L,
-    private val attemptsPerSource: Int = 2
+    private val attemptsPerSource: Int = 2,
+    /** 每个文件使用的连接数；大于 1 时分段并行下载（服务器不支持 Range 会自动退回单线程）。 */
+    private val threads: () -> Int = { 1 },
+    /** 并行时每段至少多大，文件太小就不拆。 */
+    private val minSegmentBytes: Long = 8L * 1024 * 1024
 ) {
     private class DownloadCancelled : Exception()
+
+    /**
+     * 在辅助线程里执行会阻塞的网络操作（建立连接、读数据），本线程每 200ms 看一次是否被取消。
+     * 为什么不直接从别的线程 disconnect()：HttpURLConnection 的读取和关闭共用一把锁，
+     * 读取卡住时 disconnect() 也会跟着卡住。这里取消时直接放弃卡住的那次读取（它会在超时后自己结束）。
+     */
+    private fun <T> runCancellable(exec: java.util.concurrent.ExecutorService, isCancelled: () -> Boolean, block: () -> T): T {
+        val future = exec.submit(java.util.concurrent.Callable { block() })
+        while (true) {
+            try {
+                return future.get(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                if (isCancelled()) {
+                    future.cancel(true)
+                    throw DownloadCancelled()
+                }
+            } catch (e: java.util.concurrent.ExecutionException) {
+                when (val c = e.cause) {
+                    is IOException -> throw c
+                    is RuntimeException -> throw c
+                    else -> throw IOException(c?.message ?: "网络错误")
+                }
+            }
+        }
+    }
+
+    /** 断开连接放到后台线程做：读取卡住时 disconnect() 会等锁，不能让下载线程陪着等。 */
+    private fun disconnectAsync(conn: HttpURLConnection) {
+        Thread { runCatching { conn.disconnect() } }.apply { isDaemon = true; start() }
+    }
 
     /** 重试也没用的错误（如 403、文件格式不对），当前源直接放弃。 */
     private class NoRetry(message: String) : IOException(message)
@@ -110,9 +144,12 @@ class GgufDownloader(
                     } catch (e: DownloadCancelled) {
                         return DownloadResult.Cancelled
                     } catch (e: NoRetry) {
+                        if (isCancelled()) return DownloadResult.Cancelled
                         lastError = "${src.label}: ${e.message}"
                         break
                     } catch (e: IOException) {
+                        // 用户暂停时我们主动断开了连接，读取会抛 IOException，这不是失败
+                        if (isCancelled()) return DownloadResult.Cancelled
                         lastError = "${src.label}: ${e.message}"
                         if (attempt < attemptsPerSource) sleepUnlessCancelled(retryDelayMs * attempt, isCancelled)
                     }
@@ -137,15 +174,26 @@ class GgufDownloader(
         isCancelled: () -> Boolean
     ) {
         val part = File(dest.parentFile, dest.name + ".part")
+        val meta = File(dest.parentFile, dest.name + ".part.meta")
         val expected = info.sizeBytes
-        var start = part.length()
+        val threadCount = threads().coerceAtLeast(1)
+        var parallelDone = false
+        if (expected > 0 && threadCount > 1) {
+            parallelDone = tryParallel(url, dest, info, index, count, onProgress, isCancelled, threadCount)
+        } else if (meta.exists()) {
+            // 单线程不接管多线程预分配的文件，清掉重来
+            meta.delete()
+            part.delete()
+        }
+        var start = if (parallelDone) expected else part.length()
         if (expected > 0 && start > expected) {
             part.delete()
             start = 0
         }
 
         if (!(expected > 0 && start == expected)) {
-            var conn = open(url, start)
+            val exec = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "gguf-net").apply { isDaemon = true } }
+            var conn = runCancellable(exec, isCancelled) { open(url, start) }
             try {
                 var code = conn.responseCode
                 // 续传失败（416 位置超出，或 206 的 Content-Range 与本地对不上）：
@@ -153,10 +201,10 @@ class GgufDownloader(
                 val badResume = start > 0 && (code == 416 ||
                     (code == 206 && parseContentRange(conn.getHeaderField("Content-Range"))?.first != start))
                 if (badResume) {
-                    conn.disconnect()
+                    disconnectAsync(conn)
                     part.delete()
                     start = 0
-                    conn = open(url, 0)
+                    conn = runCancellable(exec, isCancelled) { open(url, 0) }
                     code = conn.responseCode
                 }
                 var append = false
@@ -188,12 +236,14 @@ class GgufDownloader(
                 var received = start
                 val startedAt = System.currentTimeMillis()
                 var lastReport = 0L
-                conn.inputStream.use { input ->
+                // 不用 use{} 关输入流：读取卡住时 close() 会等锁，由 disconnectAsync 在后台关
+                val input = conn.inputStream
+                run {
                     FileOutputStream(part, append).use { out ->
                         val buf = ByteArray(256 * 1024)
                         while (true) {
                             if (isCancelled()) throw DownloadCancelled()
-                            val n = input.read(buf)
+                            val n = runCancellable(exec, isCancelled) { input.read(buf) }
                             if (n < 0) break
                             out.write(buf, 0, n)
                             received += n
@@ -207,7 +257,8 @@ class GgufDownloader(
                     }
                 }
             } finally {
-                conn.disconnect()
+                exec.shutdownNow()
+                disconnectAsync(conn)
             }
         }
 
@@ -229,8 +280,178 @@ class GgufDownloader(
         onProgress(DownloadProgress(info.fileName, index, count, dest.length(), dest.length(), 0))
     }
 
+    private class RangeUnsupported : IOException("服务器不支持分段下载")
+
+    private fun readMeta(meta: File): List<Long>? = runCatching {
+        meta.readText().trim().split(' ').map { it.toLong() }
+    }.getOrNull()
+
+    private fun saveMeta(meta: File, size: Long, n: Int, done: java.util.concurrent.atomic.AtomicLongArray) {
+        runCatching {
+            val text = buildString {
+                append(size).append(' ').append(n)
+                for (i in 0 until n) append(' ').append(done.get(i))
+            }
+            val tmp = File(meta.parentFile, meta.name + ".tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(meta)) { meta.writeText(text); tmp.delete() }
+        }
+    }
+
+    /**
+     * 分段并行下载到预分配的 .part 文件里，进度记在 .part.meta，暂停后能接着下。
+     * 返回 true 表示整个文件已下完；false 表示不适合并行（太小、服务器不支持 Range、
+     * 已有单线程留下的 .part），由调用方走单线程。
+     */
+    private fun tryParallel(
+        url: String,
+        dest: File,
+        info: HfGgufFile,
+        index: Int,
+        count: Int,
+        onProgress: (DownloadProgress) -> Unit,
+        isCancelled: () -> Boolean,
+        threadCount: Int
+    ): Boolean {
+        val size = info.sizeBytes
+        val part = File(dest.parentFile, dest.name + ".part")
+        val meta = File(dest.parentFile, dest.name + ".part.meta")
+        val n = minOf(threadCount.toLong(), size / minSegmentBytes.coerceAtLeast(1)).toInt()
+        if (n < 2) {
+            if (meta.exists()) { meta.delete(); part.delete() }
+            return false
+        }
+        // 已有单线程留下的 .part（没有 meta）：继续用单线程，别破坏它
+        if (!meta.exists() && part.isFile && part.length() > 0) return false
+
+        val segLen = (size + n - 1) / n
+        fun segBegin(i: Int) = i * segLen
+        fun segSize(i: Int) = minOf(segLen, size - i * segLen)
+
+        val done = java.util.concurrent.atomic.AtomicLongArray(n)
+        var resumed = false
+        val saved = if (meta.exists()) readMeta(meta) else null
+        if (saved != null && saved.size == n + 2 && saved[0] == size && saved[1] == n.toLong() && part.length() == size) {
+            for (i in 0 until n) done.set(i, saved[i + 2].coerceIn(0L, segSize(i)))
+            resumed = true
+        }
+        if (!resumed) {
+            part.delete(); meta.delete()
+            java.io.RandomAccessFile(part, "rw").use { it.setLength(size) }
+        }
+
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val received = java.util.concurrent.atomic.AtomicLong((0 until n).sumOf { done.get(it) })
+        val conns = java.util.concurrent.atomic.AtomicReferenceArray<HttpURLConnection?>(n)
+        val exec = java.util.concurrent.Executors.newFixedThreadPool(n) { r -> Thread(r, "gguf-seg").apply { isDaemon = true } }
+
+        fun runSegment(i: Int) {
+            val begin = segBegin(i)
+            val len = segSize(i)
+            var failures = 0
+            while (!stop.get() && done.get(i) < len) {
+                val before = done.get(i)
+                try {
+                    val from = begin + before
+                    val conn = open(url, from, begin + len - 1)
+                    conns.set(i, conn)
+                    try {
+                        when (val code = conn.responseCode) {
+                            206 -> {
+                                val r = parseContentRange(conn.getHeaderField("Content-Range"))
+                                if (r == null || r.first != from) throw IOException("分段位置与服务器不一致")
+                            }
+                            200 -> throw RangeUnsupported()
+                            401, 403 -> throw NoRetry("没有访问权限（HTTP $code），该仓库可能需要登录或同意协议")
+                            404 -> throw NoRetry("文件不存在（HTTP 404）")
+                            else -> {
+                                val msg = "下载失败（HTTP $code）"
+                                if (code in 400..499 && code != 408 && code != 429) throw NoRetry(msg) else throw IOException(msg)
+                            }
+                        }
+                        java.io.RandomAccessFile(part, "rw").use { raf ->
+                            raf.seek(from)
+                            val input = conn.inputStream
+                            val buf = ByteArray(128 * 1024)
+                            while (!stop.get() && done.get(i) < len) {
+                                val want = minOf(buf.size.toLong(), len - done.get(i)).toInt()
+                                val r = input.read(buf, 0, want)
+                                if (r < 0) break
+                                if (stop.get()) break
+                                raf.write(buf, 0, r)
+                                done.addAndGet(i, r.toLong())
+                                received.addAndGet(r.toLong())
+                            }
+                        }
+                    } finally {
+                        disconnectAsync(conn)
+                    }
+                    if (done.get(i) < len && !stop.get()) throw IOException("连接提前结束")
+                } catch (e: RangeUnsupported) {
+                    throw e
+                } catch (e: NoRetry) {
+                    throw e
+                } catch (e: IOException) {
+                    if (stop.get()) return
+                    if (done.get(i) > before) failures = 0
+                    failures++
+                    if (failures >= 3) throw e
+                    Thread.sleep(400L * failures)
+                }
+            }
+        }
+
+        val futures = (0 until n).map { i -> exec.submit { runSegment(i) } }
+        val startedAt = System.currentTimeMillis()
+        val startReceived = received.get()
+        var lastReport = 0L
+        var lastMeta = 0L
+        try {
+            while (true) {
+                if (isCancelled()) throw DownloadCancelled()
+                for (f in futures) {
+                    if (f.isDone) {
+                        try {
+                            f.get()
+                        } catch (e: java.util.concurrent.ExecutionException) {
+                            throw e.cause ?: e
+                        }
+                    }
+                }
+                if (futures.all { it.isDone }) break
+                Thread.sleep(100)
+                val now = System.currentTimeMillis()
+                if (now - lastReport >= 250) {
+                    lastReport = now
+                    val got = received.get()
+                    val speed = (got - startReceived) * 1000 / (now - startedAt).coerceAtLeast(1)
+                    onProgress(DownloadProgress(info.fileName, index, count, got, size, speed))
+                }
+                if (now - lastMeta >= 1000) {
+                    lastMeta = now
+                    saveMeta(meta, size, n, done)
+                }
+            }
+        } catch (e: RangeUnsupported) {
+            stop.set(true)
+            part.delete(); meta.delete()
+            return false
+        } catch (e: Throwable) {
+            stop.set(true)
+            saveMeta(meta, size, n, done)
+            throw e
+        } finally {
+            stop.set(true)
+            exec.shutdownNow()
+            for (i in 0 until n) conns.get(i)?.let { disconnectAsync(it) }
+        }
+        meta.delete()
+        onProgress(DownloadProgress(info.fileName, index, count, size, size, 0))
+        return true
+    }
+
     /** 手动跟随重定向：保留 Range，令牌只发给 huggingface.co，只允许 http/https。 */
-    private fun open(url: String, rangeStart: Long): HttpURLConnection {
+    private fun open(url: String, rangeStart: Long, rangeEnd: Long = -1L): HttpURLConnection {
         var current = url
         repeat(MAX_REDIRECTS) {
             val scheme = runCatching { URI(current).scheme }.getOrNull()?.lowercase()
@@ -243,7 +464,11 @@ class GgufDownloader(
                 setRequestProperty("Accept", "*/*")
                 // 不让服务器压缩：压缩后字节数和文件大小对不上，续传也会错位
                 setRequestProperty("Accept-Encoding", "identity")
-                if (rangeStart > 0) setRequestProperty("Range", "bytes=$rangeStart-")
+                // 不复用连接：保持连接时 disconnect() 会先去读完剩余数据，卡住的下载就停不下来
+                setRequestProperty("Connection", "close")
+                if (rangeStart > 0 || rangeEnd >= 0) {
+                    setRequestProperty("Range", "bytes=$rangeStart-" + if (rangeEnd >= 0) rangeEnd.toString() else "")
+                }
                 if (HfApi.hostOf(current) == "huggingface.co") authHeader()?.let { setRequestProperty("Authorization", it) }
             }
             val code = conn.responseCode
