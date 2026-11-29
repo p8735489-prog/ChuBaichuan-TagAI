@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
   <img alt="Local AI" src="https://img.shields.io/badge/Local_AI-ONNX-005CED?style=for-the-badge&logo=onnx&logoColor=white" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-3.6.4-FF6B35?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-3.8.0-FF6B35?style=for-the-badge" />
   <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-D22128?style=for-the-badge" />
 </p>
 
@@ -56,6 +56,38 @@ The app focuses on "select an image, get usable prompts fast." Think of it as a 
 | Batch Recognition | Select multiple images at once for continuous tag generation |
 | Custom Appearance | Dark mode, dynamic color, custom background image, dimming, and theme colors |
 | Share | Share prompts, source link, QQ group, and Telegram group |
+| **Chat (new in 3.8)** | Claude-style chat with a model switcher: a local lite assistant, real on-device GGUF models (llama.cpp), and any OpenAI-compatible API living side by side |
+| **GGUF Model Hub (new in 3.8)** | Search Hugging Face by tags, download from the official site or hf-mirror.com (multi-threaded 8x / 16x / 24x by chip tier, pause & resume), import local `.gguf` files |
+| **LAN HTTP API (new in 3.7)** | Port 5488, other apps / devices can call the tagger; off = localhost only |
+| 6 languages | 简体中文 · 繁體中文 · English · 日本語 · 한국어 · Русский |
+
+---
+
+## Chat & On-Device LLM
+
+- **Model switcher** — tap the model name at the top of the chat: the *Local* tab lists the lite assistant and every downloaded GGUF; the *API* tab lists the models of your endpoint (`/v1/models`).
+- **Real inference** — GGUF models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) (pinned `b6100`, JNI in `app/src/main/cpp`). Chat templates come from the GGUF itself; output streams token by token.
+- **Devices** — CPU always works. GPU uses Vulkan when the build tooling provides it and falls back to CPU automatically if the driver refuses. **NPU (Qualcomm Hexagon) is not supported yet** — it needs the vendor SDK; selecting it runs on GPU/CPU.
+- **Requirements** — arm64 phones with ARMv8.2 dot-product instructions (most chips since 2018). Other ABIs keep every other feature; only the local engine reports "unavailable".
+- **Lite assistant** — a rules engine that can search models, list files, tag a picked image with the ONNX tagger and tell the time, shown as Thought / Action / Observation cards.
+
+---
+
+## Project Structure
+
+```
+app/src/main/java/Shirakawa/LocalCueWord/
+  MainActivity.kt        Main UI (recognition / records / models / settings)
+  ChatUi.kt              Chat tab, model switcher, GGUF hub UI
+  ChatTools.kt           Agent tool that calls the ONNX tagger
+  lan/                   LAN HTTP API (port 5488) + foreground service
+  llm/                   Pure-Kotlin core: HF client, downloader, chat controller,
+                         agent, llama.cpp bridge, i18n table
+  ml/ model/ ui/ ...     ONNX tagger, models, theme
+app/src/main/cpp/        llama.cpp JNI bridge (CMake fetches llama.cpp at build time)
+docs/                    LAN API, notes, signing notes
+.github/workflows/       Build & release (zip upload auto-import)
+```
 
 ---
 
@@ -124,6 +156,8 @@ All models run locally on the device. No internet connection required after down
 ---
 
 ## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the full history. Highlights of the older v3.6 line follow.
 
 ### v3.6
 
@@ -224,6 +258,8 @@ If this project helps you, consider sponsoring the developer:
 | AnimeTimm | ResNet34 Danbooru DBv4 tag recognition model by animetimm | https://huggingface.co/animetimm/resnet34.dbv4-full |
 | YOLO11 / YOLOv8 | Object detection and instance segmentation models by Ultralytics | https://github.com/ultralytics/ultralytics |
 | MyMemory Translation API | Multi-language tag translation service | https://mymemory.translated.net/doc/spec.php |
+| llama.cpp | On-device GGUF inference engine (MIT, © The ggml authors); the JNI bridge follows the approach of PocketPal's llama.rn | https://github.com/ggml-org/llama.cpp |
+| PocketPal AI | Reference for on-device chat UX (studied, no code copied) | https://github.com/a-ghorbani/pocketpal-ai |
 | Jinrishici API | Random classical poetry subtitle for the hero section | https://www.jinrishici.com |
 
 ---

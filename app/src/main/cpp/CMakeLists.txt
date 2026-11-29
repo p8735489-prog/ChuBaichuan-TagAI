@@ -1,0 +1,52 @@
+# 本地推理引擎（llama.cpp）的 JNI 构建脚本。
+# llama.cpp 源码在配置阶段按固定 tag 拉取（MIT 许可），不进仓库，避免仓库膨胀。
+# 本地调试时可设置 -DFETCHCONTENT_SOURCE_DIR_LLAMA=/path/to/llama.cpp 跳过下载。
+cmake_minimum_required(VERSION 3.22)
+project(cuellama LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# 只要库本身，不要示例、测试、服务端、curl
+set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+
+if(ANDROID)
+  # arm64：固定到 ARMv8.2 + dotprod（2018 年后的主流芯片都支持）。
+  # Kotlin 侧会先检查 /proc/cpuinfo 里有没有 asimddp，没有就不加载本库，避免非法指令崩溃。
+  set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod" CACHE STRING "" FORCE)
+endif()
+
+# GPU：用 NDK 自带的 glslc 编译 Vulkan 着色器。探测不到就只编 CPU，保证构建不会失败。
+if(ANDROID)
+  file(GLOB _glslc "${ANDROID_NDK}/shader-tools/*/glslc")
+  if(_glslc AND EXISTS "${CMAKE_SYSROOT}/usr/include/vulkan/vulkan.h" AND EXISTS "${CMAKE_SYSROOT}/usr/include/vulkan/vulkan.hpp")
+    list(GET _glslc 0 _glslc0)
+    set(Vulkan_GLSLC_EXECUTABLE "${_glslc0}" CACHE FILEPATH "" FORCE)
+    set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+    message(STATUS "Vulkan GPU backend enabled (glslc: ${_glslc0})")
+  else()
+    message(STATUS "glslc/Vulkan headers not found, CPU only")
+  endif()
+endif()
+
+include(FetchContent)
+FetchContent_Declare(llama
+  GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
+  GIT_TAG b6100
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(llama)
+
+add_library(cuellama SHARED llama_jni.cpp)
+target_link_libraries(cuellama PRIVATE llama)
+if(ANDROID)
+  target_link_libraries(cuellama PRIVATE log)
+endif()

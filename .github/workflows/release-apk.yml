@@ -282,11 +282,17 @@ jobs:
           # 删除已有的同名 Release（如果存在）
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
 
+          # Release 说明取自 CHANGELOG.md 里当前版本那一节；找不到时退回自动生成
+          VER="${TAG#v}"
+          NOTES_FILE="$(mktemp)"
+          awk -v v="$VER" '$0 ~ "^## "v"( |$)" {f=1; next} f && /^## / {exit} f' CHANGELOG.md > "$NOTES_FILE" || true
+          if [ ! -s "$NOTES_FILE" ]; then echo "See CHANGELOG.md" > "$NOTES_FILE"; fi
+
           # 创建新的 Release 并上传 APK
           # 无论 tag 推送还是 main 推送，都发布为正式 Release
           gh release create "$TAG" "$APK" \
             --title "$TAG" \
-            --generate-notes \
+            --notes-file "$NOTES_FILE" \
             --latest
 
           echo "Release $TAG created successfully!"
