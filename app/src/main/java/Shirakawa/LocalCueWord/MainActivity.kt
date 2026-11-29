@@ -3206,7 +3206,7 @@ fun TaggerScreen(
                 )
             ) {
                 tabs.forEach { (value, label, icon) ->
-                    androidx.compose.material3.NavigationBarItem(
+                    NavigationBarItem(
                         selected = selectedMainTab == value,
                         onClick = { selectedMainTab = value },
                         icon = { Icon(icon, contentDescription = null) },
