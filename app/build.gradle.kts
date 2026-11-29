@@ -15,6 +15,21 @@ android {
         targetSdk = 35
         versionCode = 30800000
         versionName = "3.8.0"
+
+        // 本地推理引擎（llama.cpp）只编 arm64：手机基本都是它；其它 ABI 上引擎会显示“不可用”，其余功能不受影响。
+        externalNativeBuild {
+            cmake {
+                abiFilters += "arm64-v8a"
+                // debug 包也要 Release 优化，否则推理会慢几十倍
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     signingConfigs {

@@ -40,8 +40,22 @@ object Greeting {
         listOf("어떤 태그를 찾아 드릴까요?", "어떤 모델이나 태그를 찾으세요?")
     )
 
+    private val ZH_HANT = Pack(
+        "週末愉快！", "夜深了", "早安", "午安", "午安", "晚上好",
+        listOf("需要我為你尋找什麼 tag？", "想找哪類模型或 tag？", "今天想搜點什麼 tag？")
+    )
+    private val RU = Pack(
+        "Хороших выходных!", "Ещё не спите?", "Доброе утро", "Добрый день", "Добрый день", "Добрый вечер",
+        listOf("Какой тег поискать?", "Какую модель или тег ищем?", "Что поищем сегодня?")
+    )
+
+    /** lang 可以是 "zh"、"zh-TW"、"zh-Hant-TW"、"ru" 等语言标签。 */
     private fun pack(lang: String): Pack = when (lang.lowercase().take(2)) {
-        "zh" -> ZH
+        "zh" -> {
+            val l = lang.lowercase()
+            if (l.contains("hant") || l.endsWith("-tw") || l.endsWith("-hk") || l.endsWith("-mo")) ZH_HANT else ZH
+        }
+        "ru" -> RU
         "ja" -> JA
         "ko" -> KO
         else -> EN

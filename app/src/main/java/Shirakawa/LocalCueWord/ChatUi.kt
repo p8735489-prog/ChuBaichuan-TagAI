@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +36,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -47,6 +54,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -72,6 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
@@ -87,8 +98,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 新功能的界面文字：中文用户看中文，其他语言先显示英文。 */
-private fun tr(zh: String, en: String): String =
-    if (java.util.Locale.getDefault().language.startsWith("zh")) zh else en
+private fun tr(zh: String, en: String): String = I18n.pick(zh, en)
 
 val ChatTabIcon: ImageVector get() = Icons.Filled.Chat
 fun chatTabLabel(): String = tr("对话", "Chat")
@@ -114,8 +124,18 @@ object LlmPrefs {
 
     fun setDlThreads(c: Context, n: Int) = sp(c).edit().putInt("dl_threads", n).apply()
 
-    /** local = 本地轻量助手，api = OpenAI 兼容接口 */
-    fun mode(c: Context): String = if (sp(c).getString("chat_mode", "local") == "api") "api" else "local"
+    /** local = 本地轻量助手，gguf = 本机 llama.cpp 跑 GGUF，api = OpenAI 兼容接口 */
+    fun mode(c: Context): String = when (sp(c).getString("chat_mode", "local")) {
+        "api" -> "api"
+        "gguf" -> "gguf"
+        else -> "local"
+    }
+
+    /** 对话里选中的本地 GGUF 文件的绝对路径（mode = gguf 时使用）。 */
+    fun activeGguf(c: Context): String = sp(c).getString("active_gguf", "") ?: ""
+
+    /** 推理线程：用大约 3/4 的核心，留一些给界面。 */
+    fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceIn(2, 8)
 
     fun putString(c: Context, key: String, value: String) = sp(c).edit().putString(key, value).apply()
 
@@ -180,6 +200,7 @@ object ChatSession {
         val app = context.applicationContext
         val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) })
         val liteEngine = LocalLiteEngine()
+        val llama = llamaEngine(app)
         mode = LlmPrefs.mode(app)
         val hub = hub(app)
         val source = { LlmPrefs.source(app) }
@@ -191,8 +212,10 @@ object ChatSession {
             TagImageTool(app) { pendingImage }
         )
         val c = ChatController(
-            engineProvider = { if (mode == "api") apiEngine else liteEngine },
+            engineProvider = { when (mode) { "api" -> apiEngine; "gguf" -> llama; else -> liteEngine } },
             agentTools = tools,
+            // 真实的小模型不擅长严格的 ReAct 格式，本机 GGUF 走普通对话；轻量助手和 API 仍走智能体
+            agentEnabled = { mode != "gguf" },
             onChange = { state = it }
         )
         controller = c
@@ -200,9 +223,18 @@ object ChatSession {
         return c
     }
 
+    private var llama: LlamaCppEngine? = null
+
+    @Synchronized
+    fun llamaEngine(app: Context): LlamaCppEngine =
+        llama ?: LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }).also { llama = it }
+
     private fun applyReady(c: ChatController, app: Context) {
-        if (mode == "local") c.markReady("本地轻量助手")
-        else if (LlmPrefs.baseUrl(app).isNotBlank()) c.markReady(LlmPrefs.backendName(app))
+        if (mode == "local") c.markReady(tr("本地轻量助手", "Local lite assistant"))
+        else if (mode == "gguf") {
+            val f = File(LlmPrefs.activeGguf(app))
+            if (f.isFile) c.loadModel(f) else c.unloadModel()
+        } else if (LlmPrefs.baseUrl(app).isNotBlank()) c.markReady(LlmPrefs.backendName(app))
         else c.unloadModel()
     }
 
@@ -212,8 +244,28 @@ object ChatSession {
         applyReady(chat(app), app)
     }
 
+    /** 选中一个本地 GGUF 模型并立即加载。 */
+    fun selectGguf(context: Context, file: File) {
+        val app = context.applicationContext
+        val c = chat(app)
+        if (c.current.isGenerating || c.current.isLoadingModel) return
+        LlmPrefs.putString(app, "active_gguf", file.absolutePath)
+        LlmPrefs.putString(app, "chat_mode", "gguf")
+        mode = "gguf"
+        c.loadModel(file)
+    }
+
+    /** 选中 API 后端里的某个模型。 */
+    fun selectApiModel(context: Context, model: String) {
+        val app = context.applicationContext
+        LlmPrefs.putString(app, "model", model)
+        setMode(app, "api")
+    }
+
     fun setMode(context: Context, newMode: String) {
         val app = context.applicationContext
+        // 离开本机引擎时释放模型内存（在后台线程，避免卡界面）
+        if (mode == "gguf" && newMode != "gguf") Thread { runCatching { llama?.unload() } }.start()
         mode = newMode
         LlmPrefs.putString(app, "chat_mode", newMode)
         refreshReady(app)
@@ -501,25 +553,60 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
     }
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
-        // 顶部：本地 / API 切换 + 清空
+        // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
+        var showSwitcher by remember { mutableStateOf(false) }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Segmented(
-                options = listOf("local" to tr("本地轻量", "Local lite"), "api" to "API"),
-                selected = mode,
-                onSelect = { if (!state.isGenerating) ChatSession.setMode(context, it) },
-                modifier = Modifier.weight(1f)
-            )
+            val pillLabel = when (mode) {
+                "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
+                "api" -> state.loadedModelName ?: tr("配置 API", "Set up API")
+                else -> tr("本地轻量助手", "Local lite assistant")
+            }
+            Surface(
+                onClick = { if (!state.isGenerating) showSwitcher = true },
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.isLoadingModel) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            when (mode) { "gguf" -> Icons.Filled.Memory; "api" -> Icons.Filled.Cloud; else -> Icons.Filled.AutoAwesome },
+                            contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(pillLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    val chevron by androidx.compose.animation.core.animateFloatAsState(if (showSwitcher) 180f else 0f, androidx.compose.animation.core.tween(300), label = "chevron")
+                    Icon(Icons.Filled.ExpandMore, contentDescription = tr("切换模型", "Switch model"), modifier = Modifier.size(18.dp).rotate(chevron))
+                }
+            }
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
                 Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
             }
         }
+        if (showSwitcher) {
+            ModelSwitcherSheet(
+                onDismiss = { showSwitcher = false },
+                onOpenModels = { showSwitcher = false; onOpenModels() }
+            )
+        }
+        val subtitle = when (mode) {
+            "gguf" -> tr("本机运行 · llama.cpp", "On-device · llama.cpp") + (ChatSession.llamaEngine(context).lastDeviceNote.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+            "api" -> tr("OpenAI 兼容接口", "OpenAI-compatible API")
+            else -> tr("不用大模型，也能搜模型、反推图片、查时间", "Search models, tag images, check time — no LLM needed")
+        }
         Text(
-            text = if (mode == "local") tr("本地轻量助手 · 不用大模型，也能搜模型、反推图片、查时间", "Local lite assistant · search models, tag images, check time")
-            else (state.loadedModelName?.let { "OpenAI-compatible · $it" } ?: tr("API 模式 · 还没有配置后端", "API mode · no backend yet")),
+            text = subtitle,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -537,7 +624,32 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                     contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.messages, key = { it.id }) { msg -> ChatBubble(msg, generating = state.isGenerating) }
+                    items(state.messages, key = { it.id }) { msg ->
+                        Box(Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
+                    }
+                }
+            }
+        }
+
+        state.notice?.let { msg ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
+            }
+        }
+
+        if (mode == "gguf" && state.loadedModelName == null && !state.isLoadingModel && state.notice == null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("还没有选择本地模型。点上方模型名，选一个已下载的 GGUF。", "No local model selected. Tap the model name above to pick a downloaded GGUF."), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onOpenModels) { Text(tr("去下载", "Download")) }
                 }
             }
         }
@@ -588,7 +700,17 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                 maxLines = 4,
                 shape = RoundedCornerShape(24.dp)
             )
-            if (state.isGenerating) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = state.isGenerating,
+                transitionSpec = {
+                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                        androidx.compose.animation.scaleIn(initialScale = 0.7f, animationSpec = androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))) togetherWith
+                        (androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                            androidx.compose.animation.scaleOut(targetScale = 0.7f, animationSpec = androidx.compose.animation.core.tween(160)))
+                },
+                label = "send-stop"
+            ) { generating ->
+            if (generating) {
                 FilledTonalButton(onClick = { controller.stop() }, shape = RoundedCornerShape(20.dp)) {
                     Icon(Icons.Filled.Stop, contentDescription = tr("停止", "Stop"))
                 }
@@ -600,11 +722,12 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                         if (hasImage && mode == "api") text += "\n（已选图片，可以用 tag_image 工具反推）"
                         if (controller.send(text)) input = ""
                     },
-                    enabled = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel,
+                    enabled = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null,
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Icon(Icons.Filled.Send, contentDescription = tr("发送", "Send"))
                 }
+            }
             }
         }
     }
@@ -614,7 +737,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
 private fun ChatEmptyState(mode: String, onPick: (String) -> Unit) {
     // 进入页面时算一次：同一次浏览里问候语不会跳
     val greeting = remember {
-        Greeting.compute(java.time.LocalDateTime.now(), java.util.Locale.getDefault().language)
+        Greeting.compute(java.time.LocalDateTime.now(), java.util.Locale.getDefault().toLanguageTag())
     }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
@@ -639,7 +762,11 @@ private fun ChatEmptyState(mode: String, onPick: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            val picks = if (mode == "local") listOf(
+            val picks = if (mode == "gguf") listOf(
+                tr("用三句话介绍一下你自己", "Introduce yourself in three sentences"),
+                tr("写一首关于秋天的短诗", "Write a short poem about autumn"),
+                tr("解释一下什么是量化模型", "What is a quantized model?")
+            ) else if (mode == "local") listOf(
                 tr("搜索 qwen3 标签的 GGUF 模型", "Find qwen3 GGUF models"),
                 tr("text-generation 下载量最高的模型", "Top text-generation models"),
                 tr("我本地有哪些模型", "Which models do I have"),
@@ -740,7 +867,7 @@ private fun BubbleCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(color = color, shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth()) {
+    Surface(color = color, shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing))) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             content()
         }
@@ -879,10 +1006,8 @@ private fun ThreadsCard() {
             isEnabled = { it <= max }
         )
         Text(
-            tr(
-                "本机 $cores 核 · ${"%.1f".format(ram)} GB 内存，最多开放 ${max}x。线程越多越快，但可能被镜像站限速；下载出错就调低一档。",
-                "This device: $cores cores · ${"%.1f".format(ram)} GB RAM, up to ${max}x. More threads is faster but mirrors may throttle; lower it if downloads fail."
-            ),
+            tr("核心 / 内存", "Cores / RAM") + ": $cores · ${"%.1f".format(ram)} GB · ≤${max}x\n" +
+                tr("线程越多越快，但可能被镜像站限速；下载出错就调低一档。", "More threads is faster but mirrors may throttle; lower it if downloads fail."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -900,10 +1025,9 @@ private fun DeviceCard() {
             onSelect = { device = it; LlmPrefs.putString(context, "device", it) }
         )
         Text(
-            tr(
-                "偏好会保存下来，等本机推理引擎接入后用于选择 CPU / GPU / NPU。目前这个版本还没有内置本机推理引擎，对话走上面的 API 后端；下载的 GGUF 文件先存好。",
-                "The preference is saved for when an on-device engine is integrated. This build has no built-in engine yet, so chat uses the API backend above; downloaded GGUF files are stored for later."
-            ),
+            tr("本机引擎是 llama.cpp。CPU 一定可用；GPU 走 Vulkan，初始化失败会自动回落 CPU。NPU（高通 Hexagon）需要厂商 SDK，目前尚未支持，选择后会按 GPU/CPU 运行。",
+                "On-device engine: llama.cpp. CPU always works; GPU uses Vulkan; if GPU init fails it falls back to CPU. NPU (Qualcomm Hexagon) needs the vendor SDK and is not supported yet; it runs on GPU/CPU instead.") + "\n" +
+                (if (LlamaNative.supportsGpu()) tr("本构建已包含 GPU 后端", "GPU backend included in this build") else tr("本构建未包含 GPU 后端（仅 CPU）", "GPU backend not in this build (CPU only)")),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1013,7 +1137,7 @@ private fun RepoDetailCard(hub: GgufHub) {
                 Column(Modifier.weight(1f)) {
                     Text(v.label, fontWeight = FontWeight.Bold)
                     Text(
-                        GgufDownloader.formatBytes(v.totalBytes) + if (v.isSharded) tr("（${v.files.size} 个分片）", " (${v.files.size} shards)") else "",
+                        GgufDownloader.formatBytes(v.totalBytes) + if (v.isSharded) tr("（%d 个分片）", " (%d shards)").format(v.files.size) else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1086,6 +1210,136 @@ fun HomeQuickActions(onChat: () -> Unit, onModels: () -> Unit) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
             Text(tr("下载 GGUF", "Get GGUF"))
+        }
+    }
+}
+
+
+// ───────────────────────── 模型切换面板（本地 GGUF 与 API 共存） ─────────────────────────
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) {
+    val context = LocalContext.current
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var tab by remember { mutableStateOf(if (ChatSession.mode == "api") "api" else "local") }
+    val locals = remember { ChatSession.hub(context).library.list().sortedBy { it.name.lowercase() } }
+    var apiModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var apiError by remember { mutableStateOf<String?>(null) }
+    var apiLoading by remember { mutableStateOf(false) }
+    val device = remember { mutableStateOf(LlmPrefs.device(context)) }
+
+    LaunchedEffect(tab) {
+        if (tab == "api" && LlmPrefs.baseUrl(context).isNotBlank()) {
+            apiLoading = true
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                OpenAiCompatEngine.listModels(LlmPrefs.baseUrl(context), LlmPrefs.apiKey(context))
+            }
+            apiModels = r.getOrDefault(emptyList())
+            apiError = r.exceptionOrNull()?.message
+            apiLoading = false
+        }
+    }
+
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Segmented(
+                options = listOf("local" to tr("本地", "Local"), "api" to "API"),
+                selected = tab,
+                onSelect = { tab = it }
+            )
+            androidx.compose.animation.AnimatedContent(targetState = tab, label = "switcher-tab") { t ->
+                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (t == "local") {
+                        item {
+                            SwitcherRow(
+                                title = tr("本地轻量助手", "Local lite assistant"),
+                                subtitle = tr("规则引擎 · 搜模型 / 反推 / 查时间", "Rules engine · model search / tagging / time"),
+                                selected = ChatSession.mode == "local",
+                                onClick = { ChatSession.setMode(context, "local"); onDismiss() }
+                            )
+                        }
+                        items(locals, key = { it.file.absolutePath }) { m ->
+                            SwitcherRow(
+                                title = m.name.removeSuffix(".gguf"),
+                                subtitle = listOfNotNull(m.quant, GgufDownloader.formatBytes(m.sizeBytes), m.repoId.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                selected = ChatSession.mode == "gguf" && LlmPrefs.activeGguf(context) == m.file.absolutePath,
+                                onClick = { ChatSession.selectGguf(context, m.file); onDismiss() }
+                            )
+                        }
+                        if (locals.isEmpty()) item {
+                            Text(tr("还没有下载过 GGUF 模型。", "No GGUF models downloaded yet."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+                        }
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                Text(tr("推理设备", "Inference device"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Segmented(
+                                    options = listOf("auto" to tr("自动", "Auto"), "cpu" to "CPU", "gpu" to "GPU", "npu" to "NPU"),
+                                    selected = device.value,
+                                    onSelect = { device.value = it; LlmPrefs.putString(context, "device", it) }
+                                )
+                                Text(
+                                    tr("设备改动在下次加载模型时生效。NPU 暂未支持，会按 GPU/CPU 运行。", "Device changes apply the next time a model loads. NPU is not supported yet and runs on GPU/CPU."),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(onClick = onOpenModels, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(tr("去下载更多模型", "Download more models"))
+                                }
+                            }
+                        }
+                    } else {
+                        val base = LlmPrefs.baseUrl(context)
+                        if (base.isBlank()) item {
+                            Text(tr("还没有配置 API 地址。", "No API address configured yet."), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
+                        } else {
+                            item {
+                                Text(HfApi.hostOf(base).ifEmpty { base }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                            if (apiLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+                            val current = LlmPrefs.model(context)
+                            val names = (listOf(current).filter { it.isNotBlank() } + apiModels).distinct()
+                            items(names, key = { it }) { n ->
+                                SwitcherRow(
+                                    title = n, subtitle = null,
+                                    selected = ChatSession.mode == "api" && n == current,
+                                    onClick = { ChatSession.selectApiModel(context, n); onDismiss() }
+                                )
+                            }
+                            apiError?.let { e ->
+                                item { Text(tr("读取模型列表失败：", "Could not list models: ") + e, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+                            }
+                        }
+                        item {
+                            OutlinedButton(onClick = onOpenModels, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr("配置 API", "Configure API"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitcherRow(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by androidx.compose.animation.animateColorAsState(
+        if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "row-bg"
+    )
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = selected) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+            }
         }
     }
 }

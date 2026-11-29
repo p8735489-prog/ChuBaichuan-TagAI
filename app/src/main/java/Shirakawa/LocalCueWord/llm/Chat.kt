@@ -58,7 +58,7 @@ interface LlmEngine {
 object UnavailableLlmEngine : LlmEngine {
     override val name: String = "未集成"
     override val isAvailable: Boolean = false
-    private const val MESSAGE = "当前版本还没有集成本地推理引擎，暂时只能下载和管理 GGUF 模型。"
+    private const val MESSAGE = "本地推理引擎不可用。"
     override fun load(modelFile: File): Result<Unit> = Result.failure(IllegalStateException(MESSAGE))
     override fun generate(
         messages: List<ChatMessage>,
@@ -98,6 +98,8 @@ class ChatController(
     /** 非空时进入智能体模式：模型按 ReAct 格式调用这些只读工具。 */
     private val agentTools: List<AgentTool> = emptyList(),
     private val maxAgentSteps: Int = 5,
+    /** 返回 false 时即使有工具也走普通对话（真实小模型不适合 ReAct）。 */
+    private val agentEnabled: () -> Boolean = { true },
     private val onChange: (ChatState) -> Unit
 ) {
     private val lock = Any()
@@ -179,7 +181,7 @@ class ChatController(
         if (assistantId < 0) return true
 
         cancelFlag.set(false)
-        if (agentTools.isNotEmpty()) {
+        if (agentTools.isNotEmpty() && agentEnabled()) {
             executor.execute { runAgentTurn(engine, history, assistantId) }
             return true
         }
