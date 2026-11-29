@@ -8,6 +8,8 @@ android {
     namespace = "Shirakawa.LocalCueWord"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
+    // 固定 NDK / CMake 版本，CI 里由 setup-android 预装
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "Shirakawa.LocalCueWord"
@@ -29,6 +31,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
