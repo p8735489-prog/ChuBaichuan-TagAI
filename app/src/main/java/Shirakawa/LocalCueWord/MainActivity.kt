@@ -3192,23 +3192,29 @@ fun TaggerScreen(
             }
         },
         bottomBar = {
-            IosMorphingSegmentedControl(
-                options = listOf(
-                    Triple("0", stringResource(R.string.main_tab_recognition), Icons.Filled.AutoAwesome),
-                    Triple("4", chatTabLabel(), ChatTabIcon),
-                    Triple("1", stringResource(R.string.main_tab_records), Icons.Filled.History),
-                    Triple("2", stringResource(R.string.main_tab_models), Icons.Filled.Memory)
-                ),
-                current = selectedMainTab.toString(),
-                onSelect = { tabValue ->
-                    selectedMainTab = tabValue.toIntOrNull()?.coerceIn(0, 4) ?: 0
-                },
-                tabBarOpacity = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 0.58f,
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .fillMaxWidth()
+            // Material 3 底部导航栏：4 个一级目的地（设置通过右上角按钮进入，不在这里）
+            val tabs = listOf(
+                Triple(0, stringResource(R.string.main_tab_recognition), Icons.Filled.AutoAwesome),
+                Triple(4, chatTabLabel(), ChatTabIcon),
+                Triple(1, stringResource(R.string.main_tab_records), Icons.Filled.History),
+                Triple(2, stringResource(R.string.main_tab_models), Icons.Filled.Memory)
             )
+            androidx.compose.material3.NavigationBar(
+                // 自定义背景图时让导航栏半透明，保持原来的透明度设置
+                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                    alpha = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 1f
+                )
+            ) {
+                tabs.forEach { (value, label, icon) ->
+                    androidx.compose.material3.NavigationBarItem(
+                        selected = selectedMainTab == value,
+                        onClick = { selectedMainTab = value },
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(label, maxLines = 1) },
+                        alwaysShowLabel = true
+                    )
+                }
+            }
         }
     ) { padding ->
         if (selectedMainTab == 4) {
