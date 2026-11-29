@@ -33,9 +33,17 @@ void set_error(const std::string &msg) {
     LOGE("%s", msg.c_str());
 }
 
-// llama.cpp 自己的日志只保留警告以上，避免刷屏
+// llama.cpp 自己的日志只保留警告以上，避免刷屏；错误行另存一份，加载失败时带给用户（比如“未知模型架构”）
+std::string g_log_tail;
 void quiet_log(ggml_log_level level, const char *text, void *) {
     if (level >= GGML_LOG_LEVEL_WARN) LOGE("%s", text);
+    if (level == GGML_LOG_LEVEL_ERROR && text) {
+        std::string t(text);
+        while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+        if (t.empty()) return;
+        g_log_tail += (g_log_tail.empty() ? "" : "\n") + t;
+        if (g_log_tail.size() > 600) g_log_tail.erase(0, g_log_tail.size() - 600);
+    }
 }
 
 // UTF-8 流式整理：token 的字节可能把一个汉字切成两半，
@@ -134,11 +142,15 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
         JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jint n_gpu_layers, jboolean vocab_only) {
     std::call_once(g_backend_once, [] { llama_log_set(quiet_log, nullptr); llama_backend_init(); });
     g_last_error.clear();
+    g_log_tail.clear();
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = llama_supports_gpu_offload() ? (int) n_gpu_layers : 0;  // 没编进 GPU 后端时自动回落 CPU
     mp.vocab_only = vocab_only;
     llama_model *model = llama_model_load_from_file(jstr(env, path).c_str(), mp);
-    if (!model) { set_error("无法加载模型文件（格式不支持或文件已损坏）"); return 0; }
+    if (!model) { 
+        set_error(std::string("无法加载模型文件（格式不支持、架构太新或文件已损坏）\n") + g_log_tail);
+        return 0;
+    }
     auto *h = new Handle();
     h->model = model;
     if (!vocab_only) {

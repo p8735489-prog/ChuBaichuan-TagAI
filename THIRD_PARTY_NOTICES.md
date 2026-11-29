@@ -1,7 +1,7 @@
 # Third-party notices
 
 ## llama.cpp
-On-device GGUF inference is provided by llama.cpp (fetched at build time, tag `b6100`, linked statically into `libcuellama.so`).
+On-device GGUF inference is provided by llama.cpp (fetched at build time, tag `b12845`, linked statically into `libcuellama.so`).
 
 MIT License — Copyright (c) 2023-2026 The ggml authors
 

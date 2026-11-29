@@ -56,7 +56,7 @@ The app focuses on "select an image, get usable prompts fast." Think of it as a 
 | Batch Recognition | Select multiple images at once for continuous tag generation |
 | Custom Appearance | Dark mode, dynamic color, custom background image, dimming, and theme colors |
 | Share | Share prompts, source link, QQ group, and Telegram group |
-| **Chat (new in 3.8)** | Claude-style chat with a model switcher: a local lite assistant, real on-device GGUF models (llama.cpp), and any OpenAI-compatible API living side by side |
+| **Chat (new in 3.8)** | Claude-style chat with a model switcher: real on-device GGUF models (llama.cpp) and any OpenAI-compatible API living side by side, plus user-defined prompt presets |
 | **GGUF Model Hub (new in 3.8)** | Search Hugging Face by tags, download from the official site or hf-mirror.com (multi-threaded 8x / 16x / 24x by chip tier, pause & resume), import local `.gguf` files |
 | **LAN HTTP API (new in 3.7)** | Port 5488, other apps / devices can call the tagger; off = localhost only |
 | 6 languages | 简体中文 · 繁體中文 · English · 日本語 · 한국어 · Русский |
@@ -65,11 +65,11 @@ The app focuses on "select an image, get usable prompts fast." Think of it as a 
 
 ## Chat & On-Device LLM
 
-- **Model switcher** — tap the model name at the top of the chat: the *Local* tab lists the lite assistant and every downloaded GGUF; the *API* tab lists the models of your endpoint (`/v1/models`).
-- **Real inference** — GGUF models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) (pinned `b6100`, JNI in `app/src/main/cpp`). Chat templates come from the GGUF itself; output streams token by token.
+- **Model switcher** — tap the model name at the top of the chat: the *Local* tab lists every downloaded GGUF; the *API* tab lists the models of your endpoint (`/v1/models`); the *Prompts* tab holds your system prompts.
+- **Real inference** — GGUF models run through [llama.cpp](https://github.com/ggml-org/llama.cpp) (pinned `b12845`, JNI in `app/src/main/cpp`). Chat templates come from the GGUF itself; output streams token by token.
 - **Devices** — CPU always works. GPU uses Vulkan when the build tooling provides it and falls back to CPU automatically if the driver refuses. **NPU (Qualcomm Hexagon) is not supported yet** — it needs the vendor SDK; selecting it runs on GPU/CPU.
 - **Requirements** — arm64 phones with ARMv8.2 dot-product instructions (most chips since 2018). Other ABIs keep every other feature; only the local engine reports "unavailable".
-- **Lite assistant** — a rules engine that can search models, list files, tag a picked image with the ONNX tagger and tell the time, shown as Thought / Action / Observation cards.
+- **Tag-focused chat** — the chat only tidies and expands tags (no agent). Pick an image and the ONNX tagger recognises its tags first, then the model rewrites / expands them. Keep many system prompts and switch between them in the model switcher's *Prompts* tab.
 
 ---
 

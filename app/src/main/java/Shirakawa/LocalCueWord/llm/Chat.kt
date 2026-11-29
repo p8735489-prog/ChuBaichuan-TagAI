@@ -91,7 +91,8 @@ data class ChatState(
  */
 class ChatController(
     private val engineProvider: () -> LlmEngine = { LlmEngineHolder.engine },
-    private val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    /** 每次发送时读取，用户在界面里切换提示词后立即生效。 */
+    private val systemPrompt: () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val maxHistory: Int = 24,
     private val params: GenerationParams = GenerationParams(),
     private val publishIntervalMs: Long = 50L,
@@ -288,7 +289,7 @@ class ChatController(
     /** 系统提示 + 最近 maxHistory 条（不含出错的消息）。 */
     private fun buildHistory(all: List<ChatMessage>): List<ChatMessage> {
         val recent = all.filter { !it.isError && (it.kind == ChatKind.TEXT || it.kind == ChatKind.FINAL) && it.content.isNotBlank() }.takeLast(maxHistory)
-        return listOf(ChatMessage(0L, ChatRole.SYSTEM, systemPrompt)) + recent
+        return listOf(ChatMessage(0L, ChatRole.SYSTEM, systemPrompt())) + recent
     }
 
     private fun publish() {

@@ -25,24 +25,34 @@ if(ANDROID)
   set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod" CACHE STRING "" FORCE)
 endif()
 
-# GPU：用 NDK 自带的 glslc 编译 Vulkan 着色器。探测不到就只编 CPU，保证构建不会失败。
+include(FetchContent)
+FetchContent_Declare(llama
+  GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
+  GIT_TAG b12845
+  GIT_SHALLOW TRUE)
+# GPU（Vulkan）：NDK 自带 glslc 和 libvulkan，但没有 vulkan.hpp，所以单独拉 Khronos 的头文件。
+# 找不到 glslc 时只编 CPU，保证构建不会失败。
 if(ANDROID)
   file(GLOB _glslc "${ANDROID_NDK}/shader-tools/*/glslc")
-  if(_glslc AND EXISTS "${CMAKE_SYSROOT}/usr/include/vulkan/vulkan.h" AND EXISTS "${CMAKE_SYSROOT}/usr/include/vulkan/vulkan.hpp")
+  if(_glslc)
     list(GET _glslc 0 _glslc0)
+    FetchContent_Declare(vkheaders
+      GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+      GIT_TAG v1.4.369
+      GIT_SHALLOW TRUE)
+    FetchContent_GetProperties(vkheaders)
+    if(NOT vkheaders_POPULATED)
+      FetchContent_Populate(vkheaders)
+    endif()
+    set(Vulkan_INCLUDE_DIR "${vkheaders_SOURCE_DIR}/include" CACHE PATH "" FORCE)
     set(Vulkan_GLSLC_EXECUTABLE "${_glslc0}" CACHE FILEPATH "" FORCE)
     set(GGML_VULKAN ON CACHE BOOL "" FORCE)
     message(STATUS "Vulkan GPU backend enabled (glslc: ${_glslc0})")
   else()
-    message(STATUS "glslc/Vulkan headers not found, CPU only")
+    message(STATUS "glslc not found, CPU only")
   endif()
 endif()
 
-include(FetchContent)
-FetchContent_Declare(llama
-  GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-  GIT_TAG b6100
-  GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(llama)
 
 add_library(cuellama SHARED llama_jni.cpp)

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -40,6 +42,8 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ExpandMore
@@ -90,6 +94,8 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -130,11 +136,7 @@ object LlmPrefs {
     fun setDlThreads(c: Context, n: Int) = sp(c).edit().putInt("dl_threads", n).apply()
 
     /** local = 本地轻量助手，gguf = 本机 llama.cpp 跑 GGUF，api = OpenAI 兼容接口 */
-    fun mode(c: Context): String = when (sp(c).getString("chat_mode", "local")) {
-        "api" -> "api"
-        "gguf" -> "gguf"
-        else -> "local"
-    }
+    fun mode(c: Context): String = if (sp(c).getString("chat_mode", "gguf") == "api") "api" else "gguf"
 
     /** 对话里选中的本地 GGUF 文件的绝对路径（mode = gguf 时使用）。 */
     fun activeGguf(c: Context): String = sp(c).getString("active_gguf", "") ?: ""
@@ -186,8 +188,8 @@ object ChatSession {
     /** 模型页当前显示哪一块：0 = 反推模型，1 = GGUF 对话模型。 */
     var modelSection by mutableStateOf(0)
 
-    /** 对话模式："local" 本地轻量助手 / "api" OpenAI 兼容接口。 */
-    var mode by mutableStateOf("local")
+    /** 对话模式："gguf" 本机模型 / "api" OpenAI 兼容接口。 */
+    var mode by mutableStateOf("gguf")
 
     /** 对话里选中的待反推图片。 */
     var pendingImage by mutableStateOf<android.net.Uri?>(null)
@@ -204,23 +206,15 @@ object ChatSession {
         controller?.let { return it }
         val app = context.applicationContext
         val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) })
-        val liteEngine = LocalLiteEngine()
         val llama = llamaEngine(app)
         mode = LlmPrefs.mode(app)
-        val hub = hub(app)
-        val source = { LlmPrefs.source(app) }
-        val tools = listOf(
-            SearchModelsTool(hub.client, source),
-            ListModelFilesTool(hub.client, source),
-            ListLocalModelsTool(hub.library),
-            CurrentTimeTool(),
-            TagImageTool(app) { pendingImage }
-        )
+        tagTool = TagImageTool(app) { pendingImage }
         val c = ChatController(
-            engineProvider = { when (mode) { "api" -> apiEngine; "gguf" -> llama; else -> liteEngine } },
-            agentTools = tools,
+            engineProvider = { if (mode == "api") apiEngine else llama },
             // 真实的小模型不擅长严格的 ReAct 格式，本机 GGUF 走普通对话；轻量助手和 API 仍走智能体
-            agentEnabled = { mode != "gguf" },
+            // 对话只用来识别 / 扩写 tag，不做智能体（ReAct）
+            agentEnabled = { false },
+            systemPrompt = { PromptStore.activeText(app) },
             onChange = { state = it }
         )
         controller = c
@@ -229,14 +223,34 @@ object ChatSession {
     }
 
     private var llama: LlamaCppEngine? = null
+    private var tagTool: TagImageTool? = null
+
+    /**
+     * 发送。选了图片时，先在后台用 ONNX 反推模型识别 tag，再把 tag 连同用户的话一起交给模型（整理 / 扩写）。
+     * 识别失败时把原因写进消息，不会卡住。
+     */
+    fun sendWithImage(context: Context, text: String) {
+        val app = context.applicationContext
+        val c = chat(app)
+        val uri = pendingImage
+        if (uri == null) { c.send(text); return }
+        val tool = tagTool
+        pendingImage = null
+        Thread {
+            val tags = runCatching { tool?.run(emptyMap()) ?: "" }
+                .map { it.substringAfter("：\n", it) }
+                .getOrElse { "(" + (it.message ?: "failed") + ")" }
+            val head = text.ifBlank { tr("请整理这些标签", "Please tidy these tags") }
+            c.send("$head\n\n${tr("图片识别出的标签", "Tags recognised from the image")}: $tags")
+        }.start()
+    }
 
     @Synchronized
     fun llamaEngine(app: Context): LlamaCppEngine =
         llama ?: LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }).also { llama = it }
 
     private fun applyReady(c: ChatController, app: Context) {
-        if (mode == "local") c.markReady(tr("本地轻量助手", "Local lite assistant"))
-        else if (mode == "gguf") {
+        if (mode == "gguf") {
             val f = File(LlmPrefs.activeGguf(app))
             if (f.isFile) c.loadModel(f) else c.unloadModel()
         } else if (LlmPrefs.baseUrl(app).isNotBlank()) c.markReady(LlmPrefs.backendName(app))
@@ -579,7 +593,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
         val subtitle = when (mode) {
             "gguf" -> tr("本机运行 · llama.cpp", "On-device · llama.cpp") + (ChatSession.llamaEngine(context).lastDeviceNote.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
             "api" -> tr("OpenAI 兼容接口", "OpenAI-compatible API")
-            else -> tr("不用大模型，也能搜模型、反推图片、查时间", "Search models, tag images, check time — no LLM needed")
+            else -> ""
         }
         Text(
             text = subtitle,
@@ -666,9 +680,13 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
         // 输入栏：药丸形底板 + 栏内模型选择器 + 圆形发送按钮（版式与动效改编自 Agora，GPL-3.0）
         val pillLabel = when (mode) {
             "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
-            "api" -> state.loadedModelName ?: tr("配置 API", "Set up API")
-            else -> tr("本地轻量助手", "Local lite assistant")
+            else -> state.loadedModelName ?: tr("配置 API", "Set up API")
         }
+        // 先量输入法高度，再决定输入框最多能长多高：剩余可视高度的 28%，限制在 48~168dp，避免输入法弹出后输入框把消息区挤没
+        val density = LocalDensity.current
+        val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+        val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+        val inputMaxHeight = ((screenHeight - imeBottom) * 0.28f).coerceIn(48.dp, 168.dp)
         val canSend = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
@@ -684,7 +702,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                     androidx.compose.foundation.text.BasicTextField(
                         value = input,
                         onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = inputMaxHeight).padding(horizontal = 14.dp, vertical = 10.dp),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = 5,
@@ -726,9 +744,10 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                         controller.stop()
                     } else {
                         val hasImage = ChatSession.pendingImage != null
-                        var text = input.ifBlank { if (hasImage) "反推这张图" else "" }
-                        if (hasImage && mode == "api") text += "\n（已选图片，可以用 tag_image 工具反推）"
-                        if (controller.send(text)) input = ""
+                        if (hasImage || input.isNotBlank()) {
+                            ChatSession.sendWithImage(context, input)
+                            input = ""
+                        }
                     }
                 }
             )
@@ -829,19 +848,10 @@ private fun ChatEmptyState(mode: String, onPick: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            val picks = if (mode == "gguf") listOf(
-                tr("用三句话介绍一下你自己", "Introduce yourself in three sentences"),
-                tr("写一首关于秋天的短诗", "Write a short poem about autumn"),
-                tr("解释一下什么是量化模型", "What is a quantized model?")
-            ) else if (mode == "local") listOf(
-                tr("搜索 qwen3 标签的 GGUF 模型", "Find qwen3 GGUF models"),
-                tr("text-generation 下载量最高的模型", "Top text-generation models"),
-                tr("我本地有哪些模型", "Which models do I have"),
-                tr("现在几点", "What time is it")
-            ) else listOf(
-                tr("帮我找适合手机跑的小参数 GGUF 模型", "Find small GGUF models for a phone"),
-                tr("qwen3 有哪些量化版本？", "Which quantizations does qwen3 have?"),
-                tr("我本地有哪些模型", "Which models do I have")
+            val picks = listOf(
+                tr("把这些标签整理成英文：银发 蓝眼 校服 窗边", "Clean up these tags: silver hair, blue eyes, uniform, window"),
+                tr("扩写：1girl, silver hair, school uniform", "Expand: 1girl, silver hair, school uniform"),
+                tr("给“雨夜街头的猫耳少女”写一组标签", "Write tags for “a catgirl on a rainy night street”")
             )
             picks.forEach { s ->
                 AssistChip(onClick = { onPick(s) }, label = { Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis) })
@@ -1295,6 +1305,14 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
     var apiError by remember { mutableStateOf<String?>(null) }
     var apiLoading by remember { mutableStateOf(false) }
     val device = remember { mutableStateOf(LlmPrefs.device(context)) }
+    var editing by remember { mutableStateOf<PromptPreset?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+
+    editing?.let { cur ->
+        PromptEditDialog(cur, onDismiss = { editing = null }) { saved ->
+            PromptStore.upsert(context, saved); editing = null; refresh++
+        }
+    }
 
     LaunchedEffect(tab) {
         if (tab == "api" && LlmPrefs.baseUrl(context).isNotBlank()) {
@@ -1311,21 +1329,15 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Segmented(
-                options = listOf("local" to tr("本地", "Local"), "api" to "API"),
+                options = listOf("local" to tr("本地", "Local"), "api" to "API", "prompt" to tr("提示词", "Prompts")),
                 selected = tab,
                 onSelect = { tab = it }
             )
-            androidx.compose.animation.AnimatedContent(targetState = tab, label = "switcher-tab") { t ->
+            androidx.compose.animation.AnimatedContent(targetState = tab to refresh, label = "switcher-tab") { (t, _) ->
                 LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (t == "local") {
-                        item {
-                            SwitcherRow(
-                                title = tr("本地轻量助手", "Local lite assistant"),
-                                subtitle = tr("规则引擎 · 搜模型 / 反推 / 查时间", "Rules engine · model search / tagging / time"),
-                                selected = ChatSession.mode == "local",
-                                onClick = { ChatSession.setMode(context, "local"); onDismiss() }
-                            )
-                        }
+                    if (t == "prompt") {
+                        promptTabItems(context, onEdit = { editing = it }) { refresh++ }
+                    } else if (t == "local") {
                         items(locals, key = { it.file.absolutePath }) { m ->
                             SwitcherRow(
                                 title = m.name.removeSuffix(".gguf"),
@@ -1409,4 +1421,69 @@ private fun SwitcherRow(title: String, subtitle: String?, selected: Boolean, onC
             }
         }
     }
+}
+
+
+// ───────────────────────── 提示词预设（可多条并存） ─────────────────────────
+
+private fun androidx.compose.foundation.lazy.LazyListScope.promptTabItems(
+    context: Context,
+    onEdit: (PromptPreset) -> Unit,
+    onChanged: () -> Unit
+) {
+    item {
+        // 读取放在 item 里，refresh 触发重组后能拿到最新数据
+        val items = PromptStore.list(context)
+        val active = PromptStore.activeId(context)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                tr("提示词会作为系统提示发给模型。可以建多条，点一条即切换。", "The prompt is sent as the system message. Keep as many as you like; tap one to switch."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            items.forEach { p ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SwitcherRow(
+                            title = p.name,
+                            subtitle = p.text.replace('\n', ' '),
+                            selected = p.id == active,
+                            onClick = { PromptStore.setActive(context, p.id); onChanged() }
+                        )
+                    }
+                    IconButton(onClick = { onEdit(p) }) { Icon(Icons.Filled.Edit, contentDescription = tr("编辑提示词", "Edit prompt")) }
+                    if (items.size > 1) IconButton(onClick = { PromptStore.delete(context, p.id); onChanged() }) {
+                        Icon(Icons.Filled.Delete, contentDescription = tr("删除", "Delete"))
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = { onEdit(PromptPreset(PromptStore.newId(), "", "")) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr("新建提示词", "New prompt"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromptEditDialog(initial: PromptPreset, onDismiss: () -> Unit, onSave: (PromptPreset) -> Unit) {
+    var name by remember { mutableStateOf(initial.name) }
+    var text by remember { mutableStateOf(initial.text) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("编辑提示词", "Edit prompt")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(tr("名称", "Name")) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text(tr("提示词内容", "Prompt text")) }, minLines = 4, maxLines = 10, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(initial.copy(name = name.trim().ifBlank { tr("未命名", "Untitled") }, text = text.trim())) }, enabled = text.isNotBlank()) { Text(tr("保存", "Save")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) } }
+    )
 }
