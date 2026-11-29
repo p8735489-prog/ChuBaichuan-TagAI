@@ -12,7 +12,7 @@
   <img alt="Android" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" />
   <img alt="Local AI" src="https://img.shields.io/badge/Local_AI-ONNX-005CED?style=for-the-badge&logo=onnx&logoColor=white" />
   <img alt="Version" src="https://img.shields.io/badge/Version-3.8.0-FF6B35?style=for-the-badge" />
-  <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-D22128?style=for-the-badge" />
+  <img alt="License" src="https://img.shields.io/badge/License-GPLv3-D22128?style=for-the-badge" />
 </p>
 
 <p align="center">
@@ -266,4 +266,4 @@ If this project helps you, consider sponsoring the developer:
 
 ## License
 
-This project is open source and available for learning and communication.
+Local Cue Word is licensed under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)). Versions up to 3.7.x were released under Apache-2.0; from 3.8.0 on the project is GPLv3 so that it can include GPLv3 code from [Agora](https://github.com/newo-ether/Agora). Third-party components keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
