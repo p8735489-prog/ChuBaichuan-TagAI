@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -603,6 +604,12 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                         Box(Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
                     }
                 }
+                // 顶部渐变：消息滚到顶栏下面时柔和淡出（浅色模式是白色，深色模式跟随背景色；做法参考 Agora 输入栏的渐变）
+                val fade = MaterialTheme.colorScheme.background
+                Box(
+                    Modifier.fillMaxWidth().height(28.dp).align(Alignment.TopCenter)
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(fade, fade.copy(alpha = 0f))))
+                )
             }
         }
 
