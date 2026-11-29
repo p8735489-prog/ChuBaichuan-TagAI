@@ -14,5 +14,5 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## PocketPal AI (reference only)
 The integration approach (llama.cpp via a mobile binding, chat templates from the GGUF, model switcher UX) was studied from PocketPal AI (MIT). No PocketPal source code is included.
 
-## Agora (reference only)
-Agora is GPLv3; only general motion timing ideas were observed. No Agora source code is included.
+## Agora
+UI motion and layout in the chat composer (circular send button with colour / icon cross-fade, pill-shaped composer with an in-bar model selector) are adapted from Agora (https://github.com/newo-ether/Agora), GPL-3.0. This project is GPL-3.0 as well, so the adaptation is permitted; Agora's copyright notices and license terms apply to the adapted parts.

@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -81,6 +82,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -560,35 +564,6 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val pillLabel = when (mode) {
-                "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
-                "api" -> state.loadedModelName ?: tr("配置 API", "Set up API")
-                else -> tr("本地轻量助手", "Local lite assistant")
-            }
-            Surface(
-                onClick = { if (!state.isGenerating) showSwitcher = true },
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (state.isLoadingModel) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            when (mode) { "gguf" -> Icons.Filled.Memory; "api" -> Icons.Filled.Cloud; else -> Icons.Filled.AutoAwesome },
-                            contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(pillLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    val chevron by androidx.compose.animation.core.animateFloatAsState(if (showSwitcher) 180f else 0f, androidx.compose.animation.core.tween(300), label = "chevron")
-                    Icon(Icons.Filled.ExpandMore, contentDescription = tr("切换模型", "Switch model"), modifier = Modifier.size(18.dp).rotate(chevron))
-                }
-            }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
                 Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
@@ -681,53 +656,138 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             }
         }
 
+        // 输入栏：药丸形底板 + 栏内模型选择器 + 圆形发送按钮（版式与动效改编自 Agora，GPL-3.0）
+        val pillLabel = when (mode) {
+            "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
+            "api" -> state.loadedModelName ?: tr("配置 API", "Set up API")
+            else -> tr("本地轻量助手", "Local lite assistant")
+        }
+        val canSend = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(
-                onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !state.isGenerating
-            ) {
-                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image"))
-            }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
+            Surface(
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(tr("问我：搜 qwen3 的 GGUF 模型…", "Ask: find qwen3 GGUF models…")) },
-                maxLines = 4,
-                shape = RoundedCornerShape(24.dp)
-            )
-            androidx.compose.animation.AnimatedContent(
-                targetState = state.isGenerating,
-                transitionSpec = {
-                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-                        androidx.compose.animation.scaleIn(initialScale = 0.7f, animationSpec = androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))) togetherWith
-                        (androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
-                            androidx.compose.animation.scaleOut(targetScale = 0.7f, animationSpec = androidx.compose.animation.core.tween(160)))
-                },
-                label = "send-stop"
-            ) { generating ->
-            if (generating) {
-                FilledTonalButton(onClick = { controller.stop() }, shape = RoundedCornerShape(20.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = tr("停止", "Stop"))
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp)
+            ) {
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp).animateContentSize()) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 5,
+                        decorationBox = { inner ->
+                            Box {
+                                if (input.isEmpty()) Text(
+                                    tr("问我：搜 qwen3 的 GGUF 模型…", "Ask: find qwen3 GGUF models…"),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                inner()
+                            }
+                        }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            enabled = !state.isGenerating,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image"), modifier = Modifier.size(22.dp))
+                        }
+                        ComposerModelChip(
+                            label = pillLabel,
+                            loading = state.isLoadingModel,
+                            expanded = showSwitcher,
+                            enabled = !state.isGenerating,
+                            onClick = { showSwitcher = true }
+                        )
+                    }
                 }
-            } else {
-                Button(
-                    onClick = {
+            }
+            ChatSendButton(
+                isActionable = state.isGenerating || canSend,
+                isBusy = state.isLoadingModel,
+                showStop = state.isGenerating,
+                onClick = {
+                    if (state.isGenerating) {
+                        controller.stop()
+                    } else {
                         val hasImage = ChatSession.pendingImage != null
                         var text = input.ifBlank { if (hasImage) "反推这张图" else "" }
                         if (hasImage && mode == "api") text += "\n（已选图片，可以用 tag_image 工具反推）"
                         if (controller.send(text)) input = ""
-                    },
-                    enabled = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null,
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Icon(Icons.Filled.Send, contentDescription = tr("发送", "Send"))
+                    }
                 }
-            }
+            )
+        }
+    }
+}
+
+/** 栏内模型选择器：小号文字 + 旋转的箭头，点开切换面板。 */
+@Composable
+private fun ComposerModelChip(label: String, loading: Boolean, expanded: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val chevron by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, androidx.compose.animation.core.tween(300), label = "chevron")
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = Color.Transparent,
+        modifier = Modifier.animateContentSize()
+    ) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (loading) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
+            Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            Icon(Icons.Filled.ExpandMore, contentDescription = tr("切换模型", "Switch model"), modifier = Modifier.size(16.dp).rotate(chevron))
+        }
+    }
+}
+
+private enum class SendIcon { BUSY, STOP, SEND }
+
+/**
+ * 圆形发送按钮：可用/不可用之间 400ms 颜色渐变，图标用 200ms 交叉淡入（发送 / 停止 / 忙碌）。
+ * 动效参数与结构改编自 Agora 的 ComposerSendButton（GPL-3.0）。
+ */
+@Composable
+private fun ChatSendButton(isActionable: Boolean, isBusy: Boolean, showStop: Boolean, onClick: () -> Unit) {
+    val icon = when {
+        isBusy -> SendIcon.BUSY
+        showStop -> SendIcon.STOP
+        else -> SendIcon.SEND
+    }
+    val container by androidx.compose.animation.animateColorAsState(
+        if (isActionable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        androidx.compose.animation.core.tween(400), label = "sendContainer"
+    )
+    val content by androidx.compose.animation.animateColorAsState(
+        if (isActionable) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        androidx.compose.animation.core.tween(400), label = "sendContent"
+    )
+    Surface(
+        onClick = onClick,
+        enabled = isActionable && !isBusy,
+        modifier = Modifier.size(48.dp),
+        shape = androidx.compose.foundation.shape.CircleShape,
+        color = container,
+        contentColor = content
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            androidx.compose.animation.Crossfade(
+                targetState = icon,
+                animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.LinearEasing),
+                label = "sendIcon"
+            ) { shown ->
+                when (shown) {
+                    SendIcon.BUSY -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = content)
+                    SendIcon.STOP -> Icon(Icons.Filled.Stop, contentDescription = tr("停止", "Stop"), modifier = Modifier.size(24.dp))
+                    SendIcon.SEND -> Icon(Icons.Filled.ArrowUpward, contentDescription = tr("发送", "Send"), modifier = Modifier.size(24.dp))
+                }
             }
         }
     }
