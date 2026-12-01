@@ -2169,7 +2169,7 @@ fun TaggerScreen(
                         onHeroPoetryNoticeShownChange(true)
                         onHeroSubtitleModeChange(HERO_SUBTITLE_MODE_POETRY)
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.settings_subtitle_poetry_notice_confirm))
                 }
@@ -2257,7 +2257,7 @@ fun TaggerScreen(
                         // 放弃：不开启，下次仍会提醒
                         showPrecisionModeNotice = false
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.ai_model_download_abandon))
                 }
@@ -2274,7 +2274,7 @@ fun TaggerScreen(
                         selectedWorkflowId = "preset_precision"
                         onPrecisionModeChange(true)
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.confirm_action_yes))
                 }
@@ -2294,7 +2294,7 @@ fun TaggerScreen(
                         confirmActionRequest = null
                         action()
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.confirm_action_yes))
                 }
@@ -2436,7 +2436,7 @@ fun TaggerScreen(
                         showTranslateNetworkNotice = false
                         showTranslateDialog = true
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.translate_network_notice_continue))
                 }
@@ -2492,7 +2492,7 @@ fun TaggerScreen(
                         translateNoticeShown = false
                         showTranslateDialog = true
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.translate_rejected_yes))
                 }
@@ -2530,7 +2530,7 @@ fun TaggerScreen(
                         onHeroPoetryNoticeShownChange(false)
                         showPoetryApiNotice = true
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.poetry_rejected_yes))
                 }
@@ -2615,7 +2615,7 @@ fun TaggerScreen(
                         showCompareNeedModelsDialog = false
                         selectedMainTab = 2
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Text(stringResource(R.string.model_go_download))
                 }
@@ -3032,7 +3032,7 @@ fun TaggerScreen(
                             var menuExpanded by remember { mutableStateOf(false) }
                             IconButton(
                                 onClick = { menuExpanded = true },
-                                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                                modifier = Modifier.clip(RoundedCornerShape(22.dp))
                             ) {
                                 Icon(
                                     Icons.Filled.MoreVert,
@@ -3146,7 +3146,7 @@ fun TaggerScreen(
                         IconButton(
                             onClick = { showImportGuideDialog = true },
                             enabled = !isLoadingModel && downloadingAiModelId == null,
-                            modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                            modifier = Modifier.clip(RoundedCornerShape(22.dp))
                         ) {
                             Icon(
                                 Icons.Filled.FileOpen,
@@ -3252,7 +3252,7 @@ fun TaggerScreen(
                 val localizedLoadError = localizedLoadErrorText(loadError)
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(28.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .softEnter(0)
@@ -3284,7 +3284,7 @@ fun TaggerScreen(
                         }
                         FilledTonalButton(
                             onClick = { selectedMainTab = 2 },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.align(Alignment.End)
                         ) {
                             Text(
@@ -3367,7 +3367,7 @@ fun TaggerScreen(
             ) {
                 FilledTonalButton(
                     onClick = { pickImageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 1f),
                         contentColor = MaterialTheme.colorScheme.primary
@@ -3398,7 +3398,7 @@ fun TaggerScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 1f),
                         contentColor = MaterialTheme.colorScheme.primary
@@ -3444,7 +3444,7 @@ fun TaggerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable { workflowExpanded = !workflowExpanded },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -3528,7 +3528,7 @@ fun TaggerScreen(
                                         FilterChip(
                                             selected = entry.id == selectedAiModelId,
                                             onClick = { selectAiModelFromUi(entry.id) },
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = RoundedCornerShape(24.dp),
                                             elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
                                             label = {
                                                 Text(
@@ -3570,7 +3570,7 @@ fun TaggerScreen(
                                                     onSelectDetModel("${entry.repoName}.onnx")
                                                     onSelectDetectionModel(entry.id)
                                                 },
-                                                shape = RoundedCornerShape(16.dp),
+                                                shape = RoundedCornerShape(24.dp),
                                                 elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
                                                 label = {
                                                     Text(
@@ -3610,7 +3610,7 @@ fun TaggerScreen(
                                                 onClick = {
                                                     onSelectSegModel("${entry.repoName}.onnx")
                                                 },
-                                                shape = RoundedCornerShape(16.dp),
+                                                shape = RoundedCornerShape(24.dp),
                                                 elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
                                                 label = {
                                                     Text(
@@ -3723,7 +3723,7 @@ fun TaggerScreen(
                                                 }
                                             }
                                         },
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(24.dp),
                                         elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
                                         label = {
                                             Text(
@@ -3776,7 +3776,7 @@ fun TaggerScreen(
             }
 
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
                     .fillMaxWidth(),
                 colors = themedCardColors()
@@ -3967,7 +3967,7 @@ fun TaggerScreen(
 
                     ElevatedButton(
                         enabled = bitmap != null && engine.isReady && !isRunning && !isLoadingModel,
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.elevatedButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -4148,7 +4148,7 @@ fun TaggerScreen(
             ) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
@@ -4293,7 +4293,7 @@ fun TaggerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(28.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp)
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -4359,7 +4359,7 @@ fun TaggerScreen(
             }
             AnimatedVisibility(visible = tab == 0 && visibleTranslatedTags.isNotEmpty()) {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(28.dp),
                     colors = themedCardColors(),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4394,7 +4394,7 @@ fun TaggerScreen(
             )
 
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 colors = themedCardColors(),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4414,7 +4414,7 @@ fun TaggerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FilledTonalButton(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(26.dp),
                                 modifier = Modifier.weight(1f).height(52.dp),
                                 onClick = { showFavoritesDialog = true }
                             ) {
@@ -4432,7 +4432,7 @@ fun TaggerScreen(
                                 )
                             }
                             FilledTonalButton(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(26.dp),
                                 modifier = Modifier.weight(1f).height(52.dp),
                                 onClick = { showHistoryDialog = true }
                             ) {
@@ -4451,7 +4451,7 @@ fun TaggerScreen(
                             }
                         }
                         OutlinedButton(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(26.dp),
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             onClick = { showParseLinkDialog = true }
                         ) {
@@ -4496,7 +4496,7 @@ fun TaggerScreen(
 
                 // ---- 下载源 + 导入（从 AiModelPage 精简提取，非重复功能）----
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(28.dp),
                     colors = themedCardColors(),
                     modifier = Modifier.fillMaxWidth().softEnter(1)
                 ) {
@@ -4540,7 +4540,7 @@ fun TaggerScreen(
                                 .width(pos.width)
                                 .fillMaxHeight()
                                 .padding(horizontal = 4.dp, vertical = 6.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(26.dp))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                         )
                     }
@@ -4549,7 +4549,7 @@ fun TaggerScreen(
                         // 用与指示器一致的圆角裁剪点击涟漪：
                         // 默认 Tab 涟漪是直角矩形且比胶囊指示器大一圈，
                         // 按下时会出现"方框套圆角"的强烈割裂感。
-                        Box(modifier = Modifier.clip(RoundedCornerShape(18.dp))) {
+                        Box(modifier = Modifier.clip(RoundedCornerShape(26.dp))) {
                             Tab(
                                 selected = selectedCatIndex == index,
                                 onClick = { selectedCatIndex = index },
@@ -4788,7 +4788,7 @@ private fun IosMorphingSegmentedControl(
                             scaleX = itemScale
                             scaleY = itemScale
                         }
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(28.dp))
                         .clickable(
                             interactionSource = itemInteractionSource,
                             indication = null
@@ -4865,7 +4865,7 @@ fun TodayAnalysisCard(
     stats: AnalysisStats
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -4917,7 +4917,7 @@ fun ExperienceCard(
         state.currentLevelExp.toFloat() / state.nextLevelExp.toFloat()
     }
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -5024,7 +5024,7 @@ fun DeviceStatusCard(
     segModelName: String? = null
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -5083,7 +5083,7 @@ private fun AIStatusRow(label: String, value: String) {
 private fun DeviceCapabilityCard(report: DeviceCapability.CapabilityReport) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
         )
@@ -5133,7 +5133,7 @@ fun ImageScoreCard(
 ) {
     val cardAlpha = LocalCardOpacity.current
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = (cardAlpha + 0.25f).coerceAtMost(1f))
         ),
@@ -5258,7 +5258,7 @@ fun AutoPromptWriterCard(
     onTranslate: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -5287,7 +5287,7 @@ fun AutoPromptWriterCard(
                 }
                 OutlinedButton(
                     enabled = promptDraft.fullPrompt.isNotBlank() && !isTranslating,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(24.dp),
                     onClick = onTranslate
                 ) {
                     if (isTranslating) {
@@ -5376,7 +5376,7 @@ fun TagListCard(
                 }
                 OutlinedButton(
                     enabled = tags.isNotEmpty() && !isTranslating,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier.height(48.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     onClick = onTranslate
@@ -5456,7 +5456,7 @@ private fun TagDetailRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.52f))
             .padding(start = 14.dp, top = 11.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Top
@@ -5621,7 +5621,7 @@ fun NegativePromptCard(
     onCopyNegativePrompt: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -5649,7 +5649,7 @@ fun NegativePromptCard(
                 Button(
                     onClick = onCopyNegativePrompt,
                     modifier = Modifier.height(44.dp),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     contentPadding = PaddingValues(horizontal = 18.dp)
                 ) {
                     Icon(
@@ -5676,7 +5676,7 @@ fun ModelRecommendationCard(
     recommendedModels: List<String>
 ) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -5833,7 +5833,7 @@ fun TagRecordDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                             Icon(
                                 Icons.Filled.ArrowBack,
                                 contentDescription = stringResource(R.string.settings_close),
@@ -5853,7 +5853,7 @@ fun TagRecordDialog(
                                 selectionMode = !selectionMode
                                 if (!selectionMode) selectedRecordIds = emptySet<Long>()
                             },
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.clip(RoundedCornerShape(20.dp))
                         ) {
                             Icon(
                                 if (selectionMode) Icons.Filled.Close else Icons.Filled.FilterList,
@@ -6007,7 +6007,7 @@ private fun HistoryImageTile(
         label = "historyTileAlpha"
     )
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f)
         ),
@@ -6137,7 +6137,7 @@ private fun RecordSelectionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IconButton(onClick = onCancel, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+            IconButton(onClick = onCancel, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cancel))
             }
             Text(
@@ -6148,28 +6148,28 @@ private fun RecordSelectionBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = onSelectAll, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+            IconButton(onClick = onSelectAll, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                 Icon(
                     if (allSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                     contentDescription = stringResource(R.string.record_select_all),
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
-            IconButton(enabled = hasSelection, onClick = onSave, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+            IconButton(enabled = hasSelection, onClick = onSave, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                 Icon(
                     Icons.Filled.Save,
                     contentDescription = stringResource(R.string.record_batch_save),
                     tint = if (hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 )
             }
-            IconButton(enabled = hasSelection, onClick = onShare, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+            IconButton(enabled = hasSelection, onClick = onShare, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                 Icon(
                     Icons.Filled.Share,
                     contentDescription = stringResource(R.string.record_batch_share),
                     tint = if (hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 )
             }
-            IconButton(enabled = hasSelection, onClick = onDelete, modifier = Modifier.clip(RoundedCornerShape(12.dp))) {
+            IconButton(enabled = hasSelection, onClick = onDelete, modifier = Modifier.clip(RoundedCornerShape(20.dp))) {
                 Icon(
                     Icons.Filled.Delete,
                     contentDescription = stringResource(R.string.record_batch_delete),
@@ -6367,7 +6367,7 @@ private fun PromptRecordDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(28.dp)
             ) {
                 Text(stringResource(R.string.settings_close))
             }
@@ -6391,7 +6391,7 @@ fun CommunityDialog(onDismiss: () -> Unit) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(QQ_GROUP_URL)))
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(stringResource(R.string.community_qq), modifier = Modifier.fillMaxWidth())
@@ -6401,7 +6401,7 @@ fun CommunityDialog(onDismiss: () -> Unit) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TELEGRAM_URL)))
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(stringResource(R.string.community_telegram), modifier = Modifier.fillMaxWidth())
@@ -6448,7 +6448,7 @@ fun CustomBackgroundCropDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(420.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(28.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
@@ -6477,7 +6477,7 @@ fun CustomBackgroundCropDialog(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp))
+                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp))
                     )
                 }
             }
@@ -6494,7 +6494,7 @@ fun CustomBackgroundCropDialog(
                     )
                     onConfirm(cropped)
                 },
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Text(stringResource(R.string.settings_custom_background_crop_apply))
             }
@@ -6554,7 +6554,7 @@ fun ImportAiModelGuideDialog(
         confirmButton = {
             Button(
                 onClick = onContinue,
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Text(stringResource(R.string.ai_model_import_guide_continue))
             }
@@ -6564,7 +6564,7 @@ fun ImportAiModelGuideDialog(
                 Text(stringResource(R.string.cancel))
             }
         },
-        shape = RoundedCornerShape(24.dp)
+        shape = RoundedCornerShape(28.dp)
     )
 }
 
@@ -6604,7 +6604,7 @@ fun AiModelPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = themedCardColors(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -6639,7 +6639,7 @@ fun AiModelPage(
         }
 
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f)
             ),
@@ -6692,7 +6692,7 @@ fun AiModelPage(
         }
 
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = themedCardColors(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -6734,7 +6734,7 @@ fun AiModelPage(
                 FilledTonalButton(
                     onClick = onImportFile,
                     enabled = !isLoadingModel && downloadingModelId == null,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary
@@ -6749,7 +6749,7 @@ fun AiModelPage(
         }
 
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(28.dp),
             colors = themedCardColors(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -6798,7 +6798,7 @@ fun AiModelPage(
         )
         if (models.isEmpty()) {
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(26.dp),
                 colors = themedCardColors(),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -6816,7 +6816,7 @@ fun AiModelPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(
                         if (model.id == selectedModelId) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -6957,7 +6957,7 @@ private fun AiModelDownloadCard(
     onCancelDownload: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
@@ -6980,7 +6980,7 @@ private fun AiModelDownloadCard(
                 TextButton(
                     enabled = !isLoadingModel && !isThisDownloading && !downloaded,
                     onClick = { onDownloadModel(model) },
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(22.dp)
                 ) {
                     if (isThisDownloading) {
                         MorphingBlobLoader(size = 18.dp)
@@ -7006,7 +7006,7 @@ private fun AiModelDownloadCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     DownloadThreadChip(threadCount = downloadProgress.threadCount)
-                    TextButton(onClick = onCancelDownload, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), shape = RoundedCornerShape(14.dp)) {
+                    TextButton(onClick = onCancelDownload, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), shape = RoundedCornerShape(22.dp)) {
                         Icon(Icons.Filled.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.ai_model_download_abandon), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -7052,7 +7052,7 @@ private fun UnifiedModelCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = cardColor)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -7072,7 +7072,7 @@ private fun UnifiedModelCard(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
@@ -7129,7 +7129,7 @@ private fun UnifiedModelCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     isDownloading -> {
-                        TextButton(onClick = onCancelDownload, shape = RoundedCornerShape(14.dp)) {
+                        TextButton(onClick = onCancelDownload, shape = RoundedCornerShape(22.dp)) {
                             Icon(Icons.Filled.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.ai_model_download_abandon), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, maxLines = 1)
@@ -7148,7 +7148,7 @@ private fun UnifiedModelCard(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp)) {
                                 Text(stringResource(R.string.ai_model_select), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
@@ -7156,7 +7156,7 @@ private fun UnifiedModelCard(
                             TextButton(
                                 onClick = onDelete,
                                 enabled = !isLoadingModel && !isSelected,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(22.dp)
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -7177,13 +7177,13 @@ private fun UnifiedModelCard(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp)) {
                                 Text(stringResource(R.string.ai_model_select), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -7200,7 +7200,7 @@ private fun UnifiedModelCard(
                             onClick = onDownload,
                             enabled = !isLoadingModel,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -7220,14 +7220,14 @@ private fun UnifiedModelCard(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp)) {
                                 Text(stringResource(R.string.ai_model_select), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                         TextButton(
                             onClick = onDelete,
                             enabled = !isLoadingModel && !isSelected,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -7240,7 +7240,7 @@ private fun UnifiedModelCard(
                             onClick = onDownload,
                             enabled = !isLoadingModel,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -7260,14 +7260,14 @@ private fun UnifiedModelCard(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                            OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp)) {
                                 Text(stringResource(R.string.ai_model_select), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                         TextButton(
                             onClick = onDelete,
                             enabled = !isLoadingModel && !isSelected,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -7280,7 +7280,7 @@ private fun UnifiedModelCard(
                             onClick = onDownload,
                             enabled = !isLoadingModel,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -7301,7 +7301,7 @@ private fun UnifiedModelCard(
                         TextButton(
                             onClick = onDelete,
                             enabled = !isLoadingModel,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -7313,7 +7313,7 @@ private fun UnifiedModelCard(
                             onClick = onDownload,
                             enabled = !isLoadingModel,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(22.dp)
                         ) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -7461,7 +7461,7 @@ fun AiModelDialog(
                 FilledTonalButton(
                     onClick = onImportFile,
                     enabled = !isLoadingModel && downloadingModelId == null,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -7479,7 +7479,7 @@ fun AiModelDialog(
                     val downloaded = models.any { it.id.endsWith("${model.repoName}.onnx") }
                     val isThisDownloading = downloadingModelId == model.id
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f)
                         ),
@@ -7576,7 +7576,7 @@ fun AiModelDialog(
                 )
                 if (models.isEmpty()) {
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
@@ -7608,7 +7608,7 @@ fun AiModelDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(26.dp))
                             .background(
                                 if (model.id == selectedModelId) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -7797,7 +7797,7 @@ fun FirstLaunchFlowDialog(
                                                     Surface(
                                                         onClick = { onLanguageChange(code) },
                                                         modifier = Modifier.weight(1f),
-                                                        shape = RoundedCornerShape(20.dp),
+                                                        shape = RoundedCornerShape(28.dp),
                                                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .52f),
                                                         border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .14f))
                                                     ) {
@@ -7831,7 +7831,7 @@ fun FirstLaunchFlowDialog(
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (page > 0) {
-                            OutlinedButton(onClick = { page-- }, shape = RoundedCornerShape(22.dp), modifier = Modifier.height(50.dp)) {
+                            OutlinedButton(onClick = { page-- }, shape = RoundedCornerShape(28.dp), modifier = Modifier.height(50.dp)) {
                                 Icon(Icons.Filled.ArrowBack, null)
                             }
                         }
@@ -7846,7 +7846,7 @@ fun FirstLaunchFlowDialog(
                                     else -> onComplete()
                                 }
                             },
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(28.dp),
                             modifier = Modifier.weight(1f).height(50.dp)
                         ) {
                             Text(
@@ -7882,7 +7882,7 @@ private fun FirstLaunchFeatureCard(icon: androidx.compose.ui.graphics.vector.Ima
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                Modifier.size(40.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp)) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -7921,7 +7921,7 @@ fun IntroDialog(onDismiss: () -> Unit) {
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Text(stringResource(R.string.welcome_dialog_enter))
             }
@@ -7960,7 +7960,7 @@ fun PrivacyDialog(onAgree: () -> Unit, onDisagree: () -> Unit) {
             )
         },
         confirmButton = {
-            Button(onClick = onAgree, shape = RoundedCornerShape(16.dp)) {
+            Button(onClick = onAgree, shape = RoundedCornerShape(24.dp)) {
                 Text(stringResource(R.string.privacy_dialog_agree))
             }
         },
@@ -7990,7 +7990,7 @@ fun LanguageSelectDialog(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
@@ -8042,7 +8042,7 @@ fun LanguageSelectDialog(
                                 val isSelected = code == currentLanguage
                                 Surface(
                                     onClick = { onLanguageSelected(code) },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.weight(1f)
@@ -8086,7 +8086,7 @@ fun LanguageSelectDialog(
         confirmButton = {
             Button(
                 onClick = { onLanguageSelected(currentLanguage) },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -8122,7 +8122,7 @@ fun SponsorDialog(onDismiss: () -> Unit) {
                 onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SPONSOR_URL)))
                 },
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Text(stringResource(R.string.sponsor_go))
             }
@@ -8316,7 +8316,7 @@ private fun LanApiSettingsCard() {
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -8460,11 +8460,11 @@ private fun FileManagerEntryCard(
     onOpenFileManager: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = themedCardColors(),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(28.dp))
             .clickable { onOpenFileManager() }
     ) {
         Row(
@@ -8560,7 +8560,7 @@ fun FileManagerDialog(
             ) {
                 if (modelGroups.isEmpty()) {
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -8750,12 +8750,12 @@ private fun ModelGroupCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(26.dp))
             .clickable(enabled = !isBuiltIn) {
                 onToggleExpand()
                 if (!isSelected) onSelect()
             },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         ),
@@ -8993,7 +8993,7 @@ fun CompareModelsDialog(
                         onClick = onRun,
                         enabled = canRun && !isComparing,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(24.dp)
                     ) {
                         if (isComparing) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -9075,7 +9075,7 @@ fun CompareModelsDialog(
                         if (optimized.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f))
                             Card(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -9088,7 +9088,7 @@ fun CompareModelsDialog(
                                     )
                                     Button(
                                         onClick = onTranslateOptimized,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(24.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -9111,7 +9111,7 @@ fun CompareModelsDialog(
                 if (result1.isNotEmpty() && result2.isNotEmpty() && optimized.isEmpty()) {
                     Button(
                         onClick = onOptimize,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -9147,9 +9147,9 @@ private fun ModelDropdownPicker(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .clickable { expanded = true },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
         ) {
             Row(
@@ -9201,7 +9201,7 @@ private fun CompareResultSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(color.copy(alpha = 0.07f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -9270,9 +9270,9 @@ fun TranslateLanguageDialog(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable { onSelect(code) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (currentLang == code) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                             ),
@@ -9541,9 +9541,9 @@ fun BatchConfirmDialog(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable { onToggle(uri) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                         ),
@@ -9580,7 +9580,7 @@ fun BatchConfirmDialog(
                 Button(
                     onClick = onStart,
                     enabled = uris.isNotEmpty(),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
@@ -9663,7 +9663,7 @@ fun BatchProgressDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f))
                 results.forEach { item ->
                     Card(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (item.success) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
                         ),
@@ -9898,7 +9898,7 @@ private fun AppearanceSettingsCard(
                                 )
                             )
                         },
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(28.dp),
                         textStyle = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = heroSubtitleFontSize.sp
@@ -9960,7 +9960,7 @@ private fun AppearanceSettingsCard(
                         FilledTonalButton(
                             onClick = onPickCustomBackground,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(18.dp)
+                            shape = RoundedCornerShape(26.dp)
                         ) {
                             Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -9970,7 +9970,7 @@ private fun AppearanceSettingsCard(
                             onClick = onClearCustomBackground,
                             enabled = customBackgroundImagePath.isNotBlank(),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(18.dp)
+                            shape = RoundedCornerShape(26.dp)
                         ) {
                             Text(stringResource(R.string.settings_custom_background_clear), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -10394,11 +10394,11 @@ private fun FeatureSettingsCard(
                         label = "inferencePerfOptionContainer"
                     )
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = CardDefaults.cardColors(containerColor = optionContainer),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(26.dp))
                             .border(
                                 width = if (selected) 1.dp else 0.7.dp,
                                 color = if (selected) {
@@ -10406,7 +10406,7 @@ private fun FeatureSettingsCard(
                                 } else {
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
                                 },
-                                shape = RoundedCornerShape(18.dp)
+                                shape = RoundedCornerShape(26.dp)
                             )
                             .clickable { onInferencePerfModeChange(mode) }
                     ) {
@@ -10504,7 +10504,7 @@ private fun FeatureSettingsCard(
                         FilterChip(
                             selected = selected,
                             onClick = { onPrecisionModeChange(mode) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(24.dp),
                             elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
                             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -10708,7 +10708,7 @@ private fun SettingsSegmentButton(
         animationSpec = spring(stiffness = 800f, dampingRatio = 0.55f),
         label = "settingsSegmentPressScale"
     )
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(28.dp)
     val container by animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
@@ -10769,7 +10769,7 @@ private fun PaletteBlobOption(
     Column(
         modifier = Modifier
             .width(62.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -10780,7 +10780,7 @@ private fun PaletteBlobOption(
             .border(
                 width = if (selected) 1.dp else 0.dp,
                 color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(28.dp)
             )
             .clickable(enabled = enabled) { onSelect(value) },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -10790,12 +10790,12 @@ private fun PaletteBlobOption(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(26.dp))
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.40f))
                 .border(
                     width = if (selected) 2.5.dp else 1.dp,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(26.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
