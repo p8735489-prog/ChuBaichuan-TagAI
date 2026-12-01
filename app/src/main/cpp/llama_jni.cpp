@@ -27,6 +27,9 @@ struct Handle {
 
 std::string g_last_error;
 std::once_flag g_backend_once;
+std::string g_lib_dir;  // 应用的 nativeLibraryDir：动态后端（NPU/OpenCL 等）和 DSP 内核库都在这里
+
+
 
 void set_error(const std::string &msg) {
     g_last_error = msg;
@@ -44,6 +47,21 @@ void quiet_log(ggml_log_level level, const char *text, void *) {
         g_log_tail += (g_log_tail.empty() ? "" : "\n") + t;
         if (g_log_tail.size() > 600) g_log_tail.erase(0, g_log_tail.size() - 600);
     }
+}
+
+// 只做一次：先把后端库（libggml-hexagon.so、libggml-opencl.so 等）按路径加载进来，再初始化 llama。
+// 静态链接的构建里没有这些文件，load_all_from_path 什么也不会加载，所以两种构建都安全。
+void ensure_backend() {
+    std::call_once(g_backend_once, [] {
+        llama_log_set(quiet_log, nullptr);
+        if (!g_lib_dir.empty()) {
+            // Hexagon NPU：DSP 要从这些目录找到 libggml-htp-vXX.so（unsigned PD 方式）
+            std::string adsp = g_lib_dir + ";/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp";
+            setenv("ADSP_LIBRARY_PATH", adsp.c_str(), 1);
+            ggml_backend_load_all_from_path(g_lib_dir.c_str());
+        }
+        llama_backend_init();
+    });
 }
 
 // UTF-8 流式整理：token 的字节可能把一个汉字切成两半，
@@ -124,27 +142,60 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLastError(JNIEnv *env, jobject
     return to_jstring(env, g_last_error);
 }
 
+// 必须在第一次使用前调用：告诉原生层 nativeLibraryDir
+JNIEXPORT void JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeInit(JNIEnv *env, jobject, jstring lib_dir) {
+    g_lib_dir = jstr(env, lib_dir);
+    ensure_backend();
+}
+
+// 列出可用设备：每行 "名称\t描述\t类型"（类型：0=CPU 1=GPU 2=集成GPU 3=加速器/NPU）
+JNIEXPORT jstring JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeDevices(JNIEnv *env, jobject) {
+    ensure_backend();
+    std::string out;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        out += std::string(ggml_backend_dev_name(d)) + "\t" + ggml_backend_dev_description(d) + "\t" +
+               std::to_string((int) ggml_backend_dev_type(d)) + "\n";
+    }
+    return to_jstring(env, out);
+}
+
 JNIEXPORT jstring JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeSystemInfo(JNIEnv *env, jobject) {
-    std::call_once(g_backend_once, [] { llama_log_set(quiet_log, nullptr); llama_backend_init(); });
+    ensure_backend();
     return to_jstring(env, llama_print_system_info());
 }
 
 // 本次构建是否带 GPU（Vulkan）后端
 JNIEXPORT jboolean JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeSupportsGpu(JNIEnv *, jobject) {
-    std::call_once(g_backend_once, [] { llama_log_set(quiet_log, nullptr); llama_backend_init(); });
+    ensure_backend();
     return llama_supports_gpu_offload();
 }
 
 JNIEXPORT jlong JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
-        JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jint n_gpu_layers, jboolean vocab_only) {
-    std::call_once(g_backend_once, [] { llama_log_set(quiet_log, nullptr); llama_backend_init(); });
+        JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jstring device, jboolean vocab_only) {
+    ensure_backend();
     g_last_error.clear();
     g_log_tail.clear();
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = llama_supports_gpu_offload() ? (int) n_gpu_layers : 0;  // 没编进 GPU 后端时自动回落 CPU
+    // device 为空 = 纯 CPU；否则按名字前缀（HTP / GPUOpenCL / Vulkan）选一个设备，整个模型放上去
+    std::string want = jstr(env, device);
+    ggml_backend_dev_t devs[2] = {nullptr, nullptr};
+    if (want.empty()) {
+        mp.n_gpu_layers = 0;
+    } else {
+        for (size_t i = 0; i < ggml_backend_dev_count() && !devs[0]; i++) {
+            ggml_backend_dev_t d = ggml_backend_dev_get(i);
+            if (std::string(ggml_backend_dev_name(d)).rfind(want, 0) == 0) devs[0] = d;
+        }
+        if (!devs[0]) { set_error("找不到设备：" + want); return 0; }
+        mp.devices = devs;
+        mp.n_gpu_layers = 999;
+    }
     mp.vocab_only = vocab_only;
     llama_model *model = llama_model_load_from_file(jstr(env, path).c_str(), mp);
     if (!model) { 

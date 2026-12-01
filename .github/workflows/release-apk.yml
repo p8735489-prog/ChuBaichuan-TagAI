@@ -192,6 +192,28 @@ jobs:
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973 cmake;3.22.1'
 
+      - name: Build llama.cpp NPU/GPU libs (Snapdragon toolchain, optional)
+        id: snap
+        # 失败不影响发布：此时本地引擎退回 CMake 里直接编译的 CPU + Vulkan 版本
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          rm -rf app/src/main/jniLibs app/src/main/cpp/prebuilt
+          LLAMA_TAG=$(grep -oP 'GIT_TAG \Kb[0-9]+' app/src/main/cpp/CMakeLists.txt | head -1)
+          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$RUNNER_TEMP/llama.cpp"
+          docker run --rm --platform linux/amd64 -u "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/llama.cpp:/workspace" \
+            -v "$GITHUB_WORKSPACE/scripts/ci/build-snapdragon.sh:/build.sh:ro" \
+            ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash /build.sh
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/cpp/prebuilt/include
+          cp "$RUNNER_TEMP"/llama.cpp/pkg/lib/*.so app/src/main/jniLibs/arm64-v8a/
+          cp -r "$RUNNER_TEMP"/llama.cpp/pkg/include/. app/src/main/cpp/prebuilt/include/
+          ls -la app/src/main/jniLibs/arm64-v8a
+
+      - name: Clean partial NPU libs on failure
+        if: steps.snap.outcome != 'success'
+        run: rm -rf app/src/main/jniLibs app/src/main/cpp/prebuilt
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

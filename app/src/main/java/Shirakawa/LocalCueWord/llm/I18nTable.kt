@@ -2,6 +2,8 @@ package Shirakawa.LocalCueWord.llm
 
 // 由英文原文索引的译文：[繁体中文, 日语, 韩语, 俄语]。简体中文和英文直接写在调用处。
 internal val I18N_TABLE: Map<String, Array<String>> = mapOf(
+    "On-device engine: llama.cpp. Detected devices: " to arrayOf("本機引擎是 llama.cpp。檢測到的裝置：", "端末内エンジン: llama.cpp。検出されたデバイス: ", "기기 내 엔진: llama.cpp. 감지된 장치: ", "Движок на устройстве: llama.cpp. Найденные устройства: "),
+    ". GPU prefers OpenCL (Adreno), otherwise Vulkan; NPU is Qualcomm Hexagon, experimental and limited to some quantizations (e.g. Q4_0 / Q8_0); if an accelerator fails to load, it falls back to CPU." to arrayOf("。GPU 優先用 OpenCL（Adreno），否則 Vulkan；NPU 是高通 Hexagon，屬實驗性功能，只支援部分量化格式（如 Q4_0 / Q8_0）；加速裝置載入失敗會自動回落 CPU。", "。GPU は OpenCL（Adreno）を優先し、なければ Vulkan を使います。NPU は Qualcomm Hexagon で実験的機能のため、一部の量子化形式（Q4_0 / Q8_0 など）のみ対応です。アクセラレータの読み込みに失敗すると CPU に自動フォールバックします。", "。GPU는 OpenCL(Adreno)을 우선 사용하고 없으면 Vulkan을 씁니다. NPU는 퀄컴 Hexagon으로 실험적 기능이며 일부 양자화 형식(Q4_0 / Q8_0 등)만 지원합니다. 가속 장치 로드에 실패하면 CPU로 자동 전환됩니다.", ". GPU: сначала OpenCL (Adreno), иначе Vulkan; NPU — Qualcomm Hexagon, экспериментально, только часть квантизаций (например, Q4_0 / Q8_0); если ускоритель не загрузился, используется CPU."),
     "Chat" to arrayOf("對話", "チャット", "대화", "Чат"),
     "Please tidy these tags" to arrayOf("請整理這些標籤", "これらのタグを整理してください", "이 태그들을 정리해 주세요", "Пожалуйста, упорядочьте эти теги"),
     "Tags recognised from the image" to arrayOf("圖片識別出的標籤", "画像から認識したタグ", "이미지에서 인식한 태그", "Теги, распознанные на изображении"),
