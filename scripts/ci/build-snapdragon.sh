@@ -25,6 +25,11 @@ build() { # $1 = 构建目录, 其余 = 额外 cmake 参数
   local targets=(llama ggml ggml-base ggml-cpu ggml-opencl ggml-hexagon)
   if [[ " $* " == *" -DGGML_VULKAN=ON "* ]]; then targets+=(ggml-vulkan); fi
   cmake --build "$dir" -j"$(nproc)" --target "${targets[@]}"
+  # NPU 的 DSP 内核库（libggml-htp-vXX.so）是独立目标，需要单独编；没有它们 NPU 无法启动
+  local htp
+  htp=$(cmake --build "$dir" --target help | grep -oE 'htp-v[0-9]+[a-z]*' | sort -u || true)
+  echo "HTP targets: $htp"
+  for t in $htp; do cmake --build "$dir" -j"$(nproc)" --target "$t"; done
   mkdir -p pkg/lib pkg/include
   find "$dir" -name 'lib*.so' -exec cp -f {} pkg/lib/ \;
   cp -f include/*.h ggml/include/*.h pkg/include/
@@ -57,3 +62,4 @@ else
   build build-snap
 fi
 ls pkg/lib
+ls pkg/lib | grep -q 'libggml-htp-v' || { echo '!! 没有生成 NPU 的 DSP 库'; exit 1; }
