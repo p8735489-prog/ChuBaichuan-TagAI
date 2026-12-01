@@ -3,6 +3,7 @@ package Shirakawa.LocalCueWord.ui.theme
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -538,6 +539,14 @@ fun WaifuTaggerCNTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        // Material 3 Expressive：更大的圆角（卡片、对话框、底部面板、菜单都用这套）
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(40.dp)
+        ),
         content = content
     )
 }

@@ -504,7 +504,7 @@ class GgufHub(private val app: Context) {
 
 @Composable
 fun SettingsActionButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.clip(RoundedCornerShape(14.dp))) {
+    IconButton(onClick = onClick, modifier = Modifier.clip(RoundedCornerShape(22.dp))) {
         Icon(Icons.Filled.Settings, contentDescription = tr("设置", "Settings"))
     }
 }
@@ -513,13 +513,13 @@ fun SettingsActionButton(onClick: () -> Unit) {
 private fun SectionCard(title: String, icon: ImageVector? = null, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (icon != null) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                         Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
@@ -630,7 +630,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
         state.notice?.let { msg ->
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
             ) {
                 Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
@@ -640,7 +640,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
         if (mode == "gguf" && state.loadedModelName == null && !state.isLoadingModel && state.notice == null) {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
             ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -653,7 +653,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
         if (mode == "api" && state.loadedModelName == null) {
             Card(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
             ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -944,7 +944,7 @@ private fun BubbleCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(color = color, shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing))) {
+    Surface(color = color, shape = RoundedCornerShape(24.dp), modifier = modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing))) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             content()
         }
@@ -1157,9 +1157,9 @@ private fun SearchCard(hub: GgufHub) {
         }
         hub.results.forEach { m ->
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { hub.openRepo(m) }
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { hub.openRepo(m) }
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(m.id, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1277,12 +1277,12 @@ private fun LocalModelsCard(hub: GgufHub) {
 @Composable
 fun HomeQuickActions(onChat: () -> Unit, onModels: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilledTonalButton(onClick = onChat, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
+        FilledTonalButton(onClick = onChat, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f)) {
             Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
             Text(tr("对话", "Chat"))
         }
-        FilledTonalButton(onClick = onModels, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
+        FilledTonalButton(onClick = onModels, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f)) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
             Text(tr("下载 GGUF", "Get GGUF"))
@@ -1409,7 +1409,7 @@ private fun SwitcherRow(title: String, subtitle: String?, selected: Boolean, onC
     val bg by androidx.compose.animation.animateColorAsState(
         if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "row-bg"
     )
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
