@@ -23,7 +23,8 @@ android {
             cmake {
                 abiFilters += "arm64-v8a"
                 // debug 包也要 Release 优化，否则推理会慢几十倍
-                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static")
+                // Vulkan 1.1 的符号（如 vkGetPhysicalDeviceFeatures2）要 API 29 的 libvulkan；Android 9 及以下本地引擎会提示不可用，其余功能不受影响
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static", "-DANDROID_PLATFORM=android-29")
             }
         }
     }
