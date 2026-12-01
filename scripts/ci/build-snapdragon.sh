@@ -16,12 +16,18 @@ COMMON=(
   -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_COMMON=OFF -DLLAMA_CURL=OFF
 )
 
+# 只编需要的目标（llama.cpp 新版的 llama-app 依赖 common 生成的头文件，这里不需要）；
+# 不用 cmake --install（它会要求所有目标都已编好），改为手动收集 .so 和头文件。
 build() { # $1 = 构建目录, 其余 = 额外 cmake 参数
   local dir="$1"; shift
   rm -rf "$dir" pkg
   cmake --preset arm64-android-snapdragon-release -B "$dir" "${COMMON[@]}" "$@"
-  cmake --build "$dir" -j"$(nproc)"
-  cmake --install "$dir" --prefix pkg
+  local targets=(llama ggml ggml-base ggml-cpu ggml-opencl ggml-hexagon)
+  if [[ " $* " == *" -DGGML_VULKAN=ON "* ]]; then targets+=(ggml-vulkan); fi
+  cmake --build "$dir" -j"$(nproc)" --target "${targets[@]}"
+  mkdir -p pkg/lib pkg/include
+  find "$dir" -name 'lib*.so' -exec cp -f {} pkg/lib/ \;
+  cp -f include/*.h ggml/include/*.h pkg/include/
 }
 
 # 先尝试带 Vulkan（覆盖非骁龙手机的 GPU）；失败就退回不带 Vulkan 的版本
