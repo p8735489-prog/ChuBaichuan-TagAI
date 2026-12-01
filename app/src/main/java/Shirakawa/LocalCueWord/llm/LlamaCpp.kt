@@ -28,6 +28,7 @@ object LlamaNative {
                 -1
             } else {
                 System.loadLibrary("cuellama")
+                nativeInit(libDir)
                 1
             }
         } catch (e: Throwable) {
@@ -43,13 +44,41 @@ object LlamaNative {
         }
     }.getOrDefault(false)
 
+    /** 应用的 nativeLibraryDir，由界面层在首次使用前设置；动态后端（NPU/OpenCL）和 DSP 内核库都放在这里。 */
+    @Volatile var libDir: String = ""
+
+    external fun nativeInit(libDir: String)
+    external fun nativeDevices(): String
     external fun nativeLastError(): String
     external fun nativeSystemInfo(): String
     external fun nativeSupportsGpu(): Boolean
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nGpuLayers: Int, vocabOnly: Boolean): Long
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, device: String, vocabOnly: Boolean): Long
     external fun nativeFree(handle: Long)
     external fun nativeApplyTemplate(handle: Long, roles: Array<String>, contents: Array<String>): String
     external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, temperature: Float, topP: Float, callback: PieceCallback): Int
+
+    data class NativeDevice(val name: String, val description: String, val type: Int)
+
+    /** 本机引擎检测到的设备（CPU / Vulkan / OpenCL / Hexagon NPU 等）。 */
+    fun devices(): List<NativeDevice> = if (!ensureLoaded()) emptyList() else runCatching {
+        nativeDevices().lines().filter { it.isNotBlank() }.map {
+            val p = it.split('\t')
+            NativeDevice(p.getOrElse(0) { "" }, p.getOrElse(1) { "" }, p.getOrElse(2) { "0" }.toIntOrNull() ?: 0)
+        }
+    }.getOrDefault(emptyList())
+
+    /** 按用户的选择挑设备名前缀；返回 null 表示这台机器没有该类设备。 */
+    fun pickDevice(pref: String): String? {
+        val names = devices().map { it.name }
+        return when (pref) {
+            "npu" -> names.firstOrNull { it.startsWith("HTP") }?.let { "HTP" }
+            "gpu" -> names.firstOrNull { it.contains("OpenCL", true) }?.let { "GPUOpenCL" }
+                ?: names.firstOrNull { it.startsWith("Vulkan") }?.let { "Vulkan" }
+            else -> null
+        }
+    }
+
+    fun deviceSummary(): String = devices().joinToString(" · ") { it.name }.ifBlank { "CPU" }
 
     fun supportsGpu(): Boolean = ensureLoaded() && runCatching { nativeSupportsGpu() }.getOrDefault(false)
 }
@@ -78,17 +107,27 @@ class LlamaCppEngine(
         if (!LlamaNative.ensureLoaded()) return Result.failure(IllegalStateException(LlamaNative.loadError ?: "本地推理库不可用"))
         unload()
         synchronized(lock) {
-            val wantGpu = device() == "gpu" || device() == "npu" || device() == "auto"
-            val gpu = wantGpu && LlamaNative.supportsGpu()
-            val layers = if (gpu) 99 else 0
-            var h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), layers, false)
-            var note = if (gpu) "GPU (Vulkan)" else "CPU"
-            if (h == 0L && gpu) { // GPU 加载失败（驱动不兼容很常见）：自动退回 CPU 再试一次
-                h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), 0, false)
-                note = "CPU（GPU 初始化失败，已自动回落）"
+            val pref = device()
+            // auto：能用 GPU 就用 GPU，否则 CPU；NPU 只在用户明确选择时启用（后端还在实验阶段）
+            val chosen = when (pref) {
+                "cpu" -> null
+                "npu" -> LlamaNative.pickDevice("npu")
+                else -> LlamaNative.pickDevice("gpu")
+            }
+            var note = when {
+                chosen == null && (pref == "npu" || pref == "gpu") -> "CPU（这台设备没有可用的${if (pref == "npu") "NPU" else "GPU"}后端）"
+                chosen == null -> "CPU"
+                chosen == "HTP" -> "NPU (Hexagon)"
+                chosen == "GPUOpenCL" -> "GPU (OpenCL)"
+                else -> "GPU (Vulkan)"
+            }
+            var h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), chosen ?: "", false)
+            if (h == 0L && chosen != null) { // 加速设备加载失败（驱动、量化格式不支持很常见）：自动退回 CPU 再试一次
+                val why = LlamaNative.nativeLastError()
+                h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), "", false)
+                note = "CPU（${note.substringBefore(' ')} 加载失败，已自动回落${if (why.isNotBlank()) "：$why" else ""}）"
             }
             if (h == 0L) return Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "模型加载失败" }))
-            if (device() == "npu") note += "；NPU 需要 Hexagon SDK，本构建未包含"
             lastDeviceNote = note
             handle = h
         }

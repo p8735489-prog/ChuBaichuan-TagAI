@@ -247,7 +247,7 @@ object ChatSession {
 
     @Synchronized
     fun llamaEngine(app: Context): LlamaCppEngine =
-        llama ?: LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }).also { llama = it }
+        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
 
     private fun applyReady(c: ChatController, app: Context) {
         if (mode == "gguf") {
@@ -1102,9 +1102,8 @@ private fun DeviceCard() {
             onSelect = { device = it; LlmPrefs.putString(context, "device", it) }
         )
         Text(
-            tr("本机引擎是 llama.cpp。CPU 一定可用；GPU 走 Vulkan，初始化失败会自动回落 CPU。NPU（高通 Hexagon）需要厂商 SDK，目前尚未支持，选择后会按 GPU/CPU 运行。",
-                "On-device engine: llama.cpp. CPU always works; GPU uses Vulkan; if GPU init fails it falls back to CPU. NPU (Qualcomm Hexagon) needs the vendor SDK and is not supported yet; it runs on GPU/CPU instead.") + "\n" +
-                (if (LlamaNative.supportsGpu()) tr("本构建已包含 GPU 后端", "GPU backend included in this build") else tr("本构建未包含 GPU 后端（仅 CPU）", "GPU backend not in this build (CPU only)")),
+            tr("本机引擎是 llama.cpp。检测到的设备：", "On-device engine: llama.cpp. Detected devices: ") + (ChatSession.llamaEngine(context).let { LlamaNative.deviceSummary() }) +
+                tr("。GPU 优先用 OpenCL（Adreno），否则 Vulkan；NPU 是高通 Hexagon，属实验性功能，只支持部分量化格式（如 Q4_0 / Q8_0）；加速设备加载失败会自动回落 CPU。", ". GPU prefers OpenCL (Adreno), otherwise Vulkan; NPU is Qualcomm Hexagon, experimental and limited to some quantizations (e.g. Q4_0 / Q8_0); if an accelerator fails to load, it falls back to CPU."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

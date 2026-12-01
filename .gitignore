@@ -41,3 +41,7 @@ google-services.json
 
 # Local history
 .history/
+
+# CI 生成的预编译 llama.cpp 库（含 NPU / OpenCL），不进仓库
+app/src/main/jniLibs/
+app/src/main/cpp/prebuilt/

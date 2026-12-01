@@ -29,6 +29,11 @@ android {
         }
     }
 
+    packaging {
+        // 动态后端和 NPU 的 DSP 内核库必须作为真实文件存在于 nativeLibraryDir 才能被加载
+        jniLibs { useLegacyPackaging = true }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
