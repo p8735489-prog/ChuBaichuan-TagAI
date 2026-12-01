@@ -10684,7 +10684,7 @@ private fun themedSliderColors(): SliderColors {
  * 在自定义背景模式下，所有卡片统一使用 LocalCardOpacity 中的透明度值。
  */
 @Composable
-private fun themedCardColors(): CardColors {
+internal fun themedCardColors(): CardColors {
     val alpha = LocalCardOpacity.current
     return CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = (alpha * 0.96f).coerceIn(0f, 1f))
@@ -10692,7 +10692,7 @@ private fun themedCardColors(): CardColors {
 }
 
 @Composable
-private fun SettingsSegmentButton(
+internal fun SettingsSegmentButton(
     value: String,
     current: String,
     label: String,
