@@ -44,6 +44,16 @@ if(ANDROID)
     if(NOT vkheaders_POPULATED)
       FetchContent_Populate(vkheaders)
     endif()
+    # ggml-vulkan 还需要 SPIRV-Headers 的 CMake 配置：拉源码，并放一个空的 Config 让 find_package 通过
+    FetchContent_Declare(spirvh
+      GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+      GIT_TAG vulkan-sdk-1.4.309.0
+      GIT_SHALLOW TRUE)
+    set(SPIRV_HEADERS_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
+    set(SPIRV_HEADERS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(spirvh)
+    file(WRITE "${CMAKE_BINARY_DIR}/spirv-config/SPIRV-HeadersConfig.cmake" "")
+    set(SPIRV-Headers_DIR "${CMAKE_BINARY_DIR}/spirv-config" CACHE PATH "" FORCE)
     set(Vulkan_INCLUDE_DIR "${vkheaders_SOURCE_DIR}/include" CACHE PATH "" FORCE)
     set(Vulkan_GLSLC_EXECUTABLE "${_glslc0}" CACHE FILEPATH "" FORCE)
     set(GGML_VULKAN ON CACHE BOOL "" FORCE)
