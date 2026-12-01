@@ -511,18 +511,15 @@ fun SettingsActionButton(onClick: () -> Unit) {
 
 @Composable
 private fun SectionCard(title: String, icon: ImageVector? = null, content: @Composable () -> Unit) {
+    // 与 3.6 的设置卡片一致：26dp 圆角、surface 底色并跟随自定义背景的卡片透明度
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        modifier = Modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)),
+        shape = RoundedCornerShape(26.dp),
+        colors = themedCardColors()
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (icon != null) {
-                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                        Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             content()
@@ -539,14 +536,15 @@ private fun <T> Segmented(
     modifier: Modifier = Modifier,
     isEnabled: (T) -> Boolean = { true }
 ) {
-    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = option.first == selected,
-                onClick = { onSelect(option.first) },
-                enabled = isEnabled(option.first),
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                label = { Text(option.second, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            SettingsSegmentButton(
+                value = index.toString(),
+                current = options.indexOfFirst { it.first == selected }.toString(),
+                label = option.second,
+                onSelect = { onSelect(option.first) },
+                modifier = Modifier.weight(1f),
+                enabled = isEnabled(option.first)
             )
         }
     }
@@ -1407,7 +1405,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
 private fun SwitcherRow(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val bg by androidx.compose.animation.animateColorAsState(
-        if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "row-bg"
+        if (selected) scheme.primary.copy(alpha = 0.14f) else scheme.surface.copy(alpha = (LocalCardOpacity.current * 0.96f).coerceIn(0f, 1f)), label = "row-bg"
     )
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = bg, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
