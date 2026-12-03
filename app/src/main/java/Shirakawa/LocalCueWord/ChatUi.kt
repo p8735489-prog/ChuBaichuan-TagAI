@@ -127,12 +127,9 @@ fun chatTabLabel(): String = tr("对话", "Chat")
 
 /** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
 private fun capabilityNote(c: Context): String {
-    val sb = StringBuilder("\n\n[应用已接入的能力]\n")
-    sb.append("- 图片：用户发图片时，应用会先用反推模型识别出标签，并以“图片识别出的标签: …”附在用户消息里；你可以直接使用这些标签，不要说自己看不到图片。\n")
-    if (LlmPrefs.searchEnabled(c)) sb.append("- 联网搜索：已开启。需要时应用会先联网搜索，并把“联网搜索结果”（带编号和链接）附在用户消息前；请基于它回答并标注来源编号，不要说自己无法联网。\n")
-    else sb.append("- 联网搜索：当前未开启（用户可点输入框里的地球按钮开启）。\n")
-    sb.append("只在确实用到时才提这些能力，不要主动介绍。")
-    return sb.toString()
+    // 只当背景信息，要求自然使用、不要提机制，避免模型变成“搜索工具”口吻
+    val web = if (LlmPrefs.searchEnabled(c)) "；开启联网搜索时，参考资料会附在用户消息前，与问题相关时再用并标注编号" else ""
+    return "\n\n（背景：用户发图时消息里会附带识别出的标签$web。自然地使用即可，不必提及这些机制。）"
 }
 
 // ───────────────────────── 设置项 ─────────────────────────
@@ -284,7 +281,7 @@ object ChatSession {
                 ctx = runCatching {
                     val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), text, LlmPrefs.searchCount(app))
                     if (hits.isEmpty()) null
-                    else tr("以下是联网搜索结果，请参考并在回答中注明来源编号：\n", "Web search results below; use them and cite the numbers:\n") + WebSearch.toContext(hits)
+                    else tr("（参考资料，与问题相关时再用，并标注编号）\n", "(Reference material; use it only if relevant and cite the numbers)\n") + WebSearch.toContext(hits)
                 }.getOrElse {
                     failMsg = tr("联网搜索失败：", "Web search failed: ") + (it.message ?: "")
                     null
