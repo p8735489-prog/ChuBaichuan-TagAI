@@ -54,13 +54,21 @@ class OpenAiCompatEngine(
                 val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 throw IOException(describeError(code, err))
             }
+            var thinking = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 while (true) {
                     if (isCancelled()) break
                     val line = reader.readLine() ?: break
                     val token = parseSseLine(line) ?: continue
                     if (token == DONE) break
-                    if (token.isNotEmpty()) onToken(token)
+                    if (token.startsWith(REASON)) {
+                        // 推理模型（DeepSeek 等）先流出 reasoning_content，content 为空；不显示就会一直空白
+                        if (!thinking) { thinking = true; onToken("💭 ") }
+                        onToken(token.removePrefix(REASON))
+                    } else if (token.isNotEmpty()) {
+                        if (thinking) { thinking = false; onToken("\n\n") }
+                        onToken(token)
+                    }
                 }
             }
         } finally {
@@ -70,6 +78,7 @@ class OpenAiCompatEngine(
 
     companion object {
         private const val DONE = "\u0000DONE"
+        private const val REASON = "\u0001"
 
         /** 用户可能填 http://host:8080、http://host:8080/v1 或完整的 /chat/completions。 */
         fun chatUrl(base: String): String {
@@ -158,7 +167,11 @@ class OpenAiCompatEngine(
             val err = obj["error"].asObject()
             if (err != null) throw IOException(err["message"].asString() ?: "接口返回错误")
             val choice = obj["choices"].asList()?.firstOrNull().asObject() ?: return null
-            return choice["delta"].asObject()?.get("content").asString()
+            val delta = choice["delta"].asObject()
+            val content = delta?.get("content").asString()
+            if (!content.isNullOrEmpty()) return content
+            val reasoning = delta?.get("reasoning_content").asString() ?: delta?.get("reasoning").asString()
+            return if (!reasoning.isNullOrEmpty()) REASON + reasoning else content
         }
 
         fun describeError(code: Int, body: String): String {

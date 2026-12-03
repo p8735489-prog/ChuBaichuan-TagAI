@@ -565,11 +565,23 @@ private fun <T> Segmented(
     modifier: Modifier = Modifier,
     isEnabled: (T) -> Boolean = { true }
 ) {
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val cur = options.indexOfFirst { it.first == selected }.toString()
+    // 选项多或文字长时自动换行排布（按内容宽度），保证每个标签都完整显示
+    val wrap = options.size > 3 || options.any { it.second.length > 7 }
+    if (wrap) {
+        FlowRow(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEachIndexed { index, option ->
+                SettingsSegmentButton(
+                    value = index.toString(), current = cur, label = option.second,
+                    onSelect = { onSelect(option.first) }, enabled = isEnabled(option.first)
+                )
+            }
+        }
+    } else Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEachIndexed { index, option ->
             SettingsSegmentButton(
                 value = index.toString(),
-                current = options.indexOfFirst { it.first == selected }.toString(),
+                current = cur,
                 label = option.second,
                 onSelect = { onSelect(option.first) },
                 modifier = Modifier.weight(1f),
@@ -582,7 +594,7 @@ private fun <T> Segmented(
 // ───────────────────────── 对话页 ─────────────────────────
 
 @Composable
-fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
+fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpenSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val controller = remember { ChatSession.chat(context) }
     val state = ChatSession.state
@@ -605,16 +617,6 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
     Column(modifier = modifier.fillMaxSize().imePadding()) {
         // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
         var showSwitcher by remember { mutableStateOf(false) }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
-                Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
-            }
-        }
         if (showSwitcher) {
             ModelSwitcherSheet(
                 onDismiss = { showSwitcher = false },
@@ -626,20 +628,33 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             "api" -> tr("OpenAI 兼容接口", "OpenAI-compatible API")
             else -> ""
         }
-        // 运行状态用一个浅色胶囊显示，和消息区分开，不再是一行散落的小字
-        if (subtitle.isNotBlank()) Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-            modifier = Modifier.padding(bottom = 4.dp)
+        // 沉浸式顶栏：没有大标题，状态胶囊 + 清空 + 设置并成一行，把空间留给对话
+        Row(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                Text(
+                    text = tr("对话", "Chat") + if (subtitle.isNotBlank()) " · $subtitle" else "",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
+                Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = tr("设置", "Settings"))
+            }
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(32.dp)) {
@@ -1583,7 +1598,7 @@ private fun PromptEditDialog(initial: PromptPreset, onDismiss: () -> Unit, onSav
  * 顶部渐隐：用遮罩把内容的上边缘淡出到透明（Agora 的做法是白色渐变，这里改成遮罩，
  * 这样不论背景是纯色、渐变还是自定义图片，都不会出现一块“贴纸”）。
  */
-private fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier =
+internal fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier =
     this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
@@ -1593,6 +1608,26 @@ private fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier 
                     colors = listOf(Color.Transparent, Color.Black),
                     startY = 0f,
                     endY = h
+                ),
+                size = androidx.compose.ui.geometry.Size(size.width, h),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
+            )
+        }
+
+
+/**
+ * 内容向上滚动时，视口顶部边缘淡出（白色渐变效果）。
+ * 渐变高度随滚动距离从 0 渐变到 maxHeight，所以在顶部静止时不会遮住第一张卡片；
+ * 视口顶部紧贴标题栏，标题折叠变小后视口上移，渐变会自动跟着走。
+ */
+internal fun Modifier.fadeTopEdgeWhenScrolled(scrollPx: () -> Int, maxHeight: androidx.compose.ui.unit.Dp): Modifier =
+    this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val h = minOf(scrollPx().toFloat(), maxHeight.toPx())
+            if (h > 1f) drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black), startY = 0f, endY = h
                 ),
                 size = androidx.compose.ui.geometry.Size(size.width, h),
                 blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
