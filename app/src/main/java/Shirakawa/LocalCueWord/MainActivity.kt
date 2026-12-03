@@ -820,12 +820,14 @@ class MainActivity : ComponentActivity() {
 
             val useCustomBackground = themeStyle == THEME_STYLE_CUSTOM_BACKGROUND
             val effectiveDynamicColor = useDynamicColor && themeStyle == THEME_STYLE_MONET
+            val pureM3 = themeStyle == THEME_STYLE_M3
 
             WaifuTaggerCNTheme(
                     useDynamicColor = effectiveDynamicColor,
                     useCustomBackgroundStyle = useCustomBackground,
                     monetPalette = monetPalette,
-                    darkTheme = darkThemeOverride
+                    darkTheme = darkThemeOverride,
+                    pureM3 = pureM3
                 ) {
                     val systemDarkTheme =
                         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -1257,6 +1259,7 @@ private fun installCrashLogger(context: Context) {
 }
 
 private const val THEME_STYLE_MONET = "monet"
+private const val THEME_STYLE_M3 = "m3"
 private const val THEME_STYLE_CUSTOM_BACKGROUND = "custom_background"
 private const val MONET_PALETTE_DEVICE = "device"
 private const val MONET_PALETTE_WHITE = "white"
@@ -3206,11 +3209,35 @@ fun TaggerScreen(
                 )
             ) {
                 tabs.forEach { (value, label, icon) ->
+                    val selected = selectedMainTab == value
+                    // 点击图标的动效：选中时弹性放大并轻微上跳，取消时回落（M3 spring 动效）
+                    val scale by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (selected) 1.18f else 1f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                        ),
+                        label = "tabScale"
+                    )
+                    val lift by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = if (selected) (-1).dp else 0.dp,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy
+                        ),
+                        label = "tabLift"
+                    )
                     NavigationBarItem(
-                        selected = selectedMainTab == value,
+                        selected = selected,
                         onClick = { selectedMainTab = value },
-                        icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(label, maxLines = 1) },
+                        icon = {
+                            Icon(
+                                icon, contentDescription = null,
+                                modifier = Modifier
+                                    .offset(y = lift)
+                                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                            )
+                        },
+                        label = { Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
                         alwaysShowLabel = true
                     )
                 }
@@ -9844,6 +9871,13 @@ private fun AppearanceSettingsCard(
                         value = THEME_STYLE_MONET,
                         current = themeStyle,
                         label = stringResource(R.string.settings_theme_style_monet_short),
+                        onSelect = onThemeStyleChange,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsSegmentButton(
+                        value = THEME_STYLE_M3,
+                        current = themeStyle,
+                        label = "Material 3",
                         onSelect = onThemeStyleChange,
                         modifier = Modifier.weight(1f)
                     )
