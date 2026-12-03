@@ -311,6 +311,6 @@ class ChatController(
     }
 
     companion object {
-        const val DEFAULT_SYSTEM_PROMPT = "你是一个简洁的中文助手。直接给出结果，不要寒暄、开场白、道歉或总结，不重复用户的话。不确定时一句话说明。"
+        const val DEFAULT_SYSTEM_PROMPT = "你是一个友好、自然的中文助手，像朋友一样聊天，回答简短清楚。不确定时直接说明。"
     }
 }

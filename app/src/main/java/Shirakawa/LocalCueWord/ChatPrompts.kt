@@ -15,6 +15,14 @@ object PromptStore {
 
     private fun defaults(): List<PromptPreset> = listOf(
         PromptPreset(
+            "default-chat",
+            I18n.pick("标签助手（聊天）", "Tag helper (chat)"),
+            I18n.pick(
+                "你是 AI 绘画的标签助手，说话自然、友好，像和朋友聊天一样。用户可以问标签的含义、怎么写提示词、怎么调整画面效果，你正常交流、给出有用的建议，回答简短清楚。用户要你整理或扩写标签时，直接给出英文标签（英文逗号分隔），需要时用一句话说明改了什么。用户发图片时，会附带识别出的标签，你可以直接基于它们交流。",
+                "You are a friendly tag helper for AI art, chatting naturally like a friend. Users may ask what a tag means, how to write prompts, or how to tweak an image; answer helpfully and briefly. When asked to tidy or expand tags, give English tags (comma-separated) and add a one-line note if useful. When an image is sent, its recognised tags are attached; use them naturally."
+            )
+        ),
+        PromptPreset(
             "default-clean",
             I18n.pick("整理标签", "Clean up tags"),
             I18n.pick(
@@ -32,7 +40,24 @@ object PromptStore {
         )
     )
 
+    /** 提示词升级：旧版默认预设过于“工具化”。把没被用户自定义的默认项换成新版，并加入“聊天”预设。 */
+    private fun migrate(c: Context) {
+        if (sp(c).getInt("prompt_ver", 0) >= 2) return
+        sp(c).edit().putInt("prompt_ver", 2).apply()
+        val raw = sp(c).getString("prompt_presets", null) ?: return
+        val old = runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { val o = arr.getJSONObject(it); PromptPreset(o.getString("id"), o.getString("name"), o.getString("text")) }
+        }.getOrNull() ?: return
+        val fresh = defaults().associateBy { it.id }
+        val merged = old.map { fresh[it.id] ?: it }.toMutableList()
+        fresh["default-chat"]?.let { chat -> if (merged.none { it.id == chat.id }) merged.add(0, chat) }
+        save(c, merged)
+        setActive(c, "default-chat")
+    }
+
     fun list(c: Context): List<PromptPreset> {
+        migrate(c)
         val raw = sp(c).getString("prompt_presets", null)
         if (raw != null) {
             val parsed = runCatching {
