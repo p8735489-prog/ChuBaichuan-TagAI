@@ -3251,7 +3251,8 @@ fun TaggerScreen(
                     .fillMaxSize()
                     .padding(padding)
                     .consumeWindowInsets(padding)
-                    .padding(horizontal = 14.dp)
+                    // 与其他页面统一 20dp 左右边距，页面之间切换时内容不会左右“跳”
+                    .padding(horizontal = 20.dp)
             ) {
                 ChatTabScreen(
                     onOpenModels = {

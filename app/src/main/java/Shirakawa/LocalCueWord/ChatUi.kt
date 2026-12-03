@@ -626,14 +626,21 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             "api" -> tr("OpenAI 兼容接口", "OpenAI-compatible API")
             else -> ""
         }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-        )
+        // 运行状态用一个浅色胶囊显示，和消息区分开，不再是一行散落的小字
+        if (subtitle.isNotBlank()) Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier.padding(bottom = 4.dp)
+        ) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(32.dp)) {
             if (state.messages.isEmpty()) {
@@ -1008,15 +1015,31 @@ fun GgufHubSection() {
         onDispose { view.keepScreenOn = false }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // 按用途分三组：先是最常用的“本地模型”，再是“运行设置”，最后是“接口与联网”
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (hub.downloading || hub.downloadMessage != null) DownloadStatusCard(hub)
-        if (hub.selectedRepo != null) RepoDetailCard(hub) else SearchCard(hub)
-        ThreadsCard()
+        GroupHeader(tr("本地模型", "Local models"))
         LocalModelsCard(hub)
-        BackendCard()
+        if (hub.selectedRepo != null) RepoDetailCard(hub) else SearchCard(hub)
+        GroupHeader(tr("运行设置", "Runtime"))
         DeviceCard()
+        ThreadsCard()
+        GroupHeader(tr("接口与联网", "API & web"))
+        BackendCard()
         WebSearchCard()
     }
+}
+
+/** 分组小标题：M3 的 label 样式 + 主色，卡片之间有清晰的层级。 */
+@Composable
+private fun GroupHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 8.dp, top = 10.dp)
+    )
 }
 
 @Composable
