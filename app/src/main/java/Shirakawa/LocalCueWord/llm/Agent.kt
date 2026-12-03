@@ -22,7 +22,9 @@ import java.net.URI
 class OpenAiCompatEngine(
     private val baseUrl: () -> String,
     private val apiKey: () -> String,
-    private val model: () -> String
+    private val model: () -> String,
+    /** 为 true 时请求里带上厂商的官方搜索参数（由界面按“官方搜索”开关与是否支持决定）。 */
+    private val officialSearch: () -> Boolean = { false }
 ) : LlmEngine {
     override val name: String get() = "OpenAI 兼容接口"
     override val isAvailable: Boolean get() = baseUrl().isNotBlank()
@@ -191,8 +193,13 @@ class OpenAiCompatEngine(
         }
     }
 
-    private fun buildBody(messages: List<ChatMessage>, params: GenerationParams) =
-        buildBodyFor(model(), messages, params)
+    private fun buildBody(messages: List<ChatMessage>, params: GenerationParams): String {
+        if (!officialSearch()) return buildBodyFor(model(), messages, params)
+        val base = baseUrl()
+        val body = buildBodyFor(OfficialSearch.effectiveModel(base, model()), messages, params)
+        val extra = OfficialSearch.extraBody(base, model()) ?: return body
+        return body.dropLast(1) + "," + extra + "}"
+    }
 }
 
 // ───────────────────────── ReAct 解析 ─────────────────────────
