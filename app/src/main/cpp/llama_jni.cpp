@@ -258,11 +258,28 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeApplyTemplate(
     return to_jstring(env, std::string(buf.data(), (size_t) len));
 }
 
+static jint generate_impl(JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
+                          jfloat temperature, jfloat top_p, jobject callback);
+
 // 返回：>=0 生成的 token 数；-1 出错（见 nativeLastError）；-2 提示词超过上下文
 // callback: Kotlin 的 (String) -> Boolean 对象，返回 false 表示停止。
 JNIEXPORT jint JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
-        JNIEnv *env, jobject, jlong handle, jstring prompt, jint max_tokens,
+        JNIEnv *env, jobject self, jlong handle, jstring prompt, jint max_tokens,
+        jfloat temperature, jfloat top_p, jobject callback) {
+    try {
+        return generate_impl(env, handle, prompt, max_tokens, temperature, top_p, callback);
+    } catch (const std::exception &e) {
+        set_error(std::string("推理出现异常：") + e.what());
+        return -1;
+    } catch (...) {
+        set_error("推理出现未知异常");
+        return -1;
+    }
+}
+
+static jint generate_impl(
+        JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
         jfloat temperature, jfloat top_p, jobject callback) {
     auto *h = (Handle *) (intptr_t) handle;
     g_last_error.clear();
@@ -291,6 +308,7 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
     if (temperature <= 0.01f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));  // 先截断候选，小模型更不容易胡言乱语
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
