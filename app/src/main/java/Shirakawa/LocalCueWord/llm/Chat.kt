@@ -148,8 +148,13 @@ class ChatController(
         executor.execute { runCatching { engineProvider().unload() } }
     }
 
+    fun setNotice(msg: String) {
+        synchronized(lock) { state = state.copy(notice = msg) }
+        publish()
+    }
+
     /** 发送一条用户消息并开始生成。正在生成或加载时返回 false。 */
-    fun send(text: String): Boolean {
+    fun send(text: String, context: String? = null): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
         val engine = engineProvider()
@@ -170,7 +175,11 @@ class ChatController(
                 assistantId = -1L
             } else {
                 assistantId = nextId++
-                history = buildHistory(state.messages + userMsg)
+                history = buildHistory(state.messages + userMsg).let { h ->
+                    // 联网搜索的参考资料只发给模型，不显示在界面里
+                    if (context.isNullOrBlank()) h
+                    else h.dropLast(1) + h.last().copy(content = context + "\n\n" + trimmed)
+                }
                 state = state.copy(
                     messages = state.messages + userMsg + ChatMessage(assistantId, ChatRole.ASSISTANT, ""),
                     isGenerating = true,

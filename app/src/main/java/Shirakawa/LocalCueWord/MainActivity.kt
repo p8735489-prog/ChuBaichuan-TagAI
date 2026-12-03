@@ -3223,6 +3223,7 @@ fun TaggerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .consumeWindowInsets(padding)
                     .padding(horizontal = 14.dp)
             ) {
                 ChatTabScreen(
@@ -8708,6 +8709,20 @@ private fun listModelGroups(context: Context): List<ModelGroup> {
         }
         .sortedByDescending { it.totalSizeBytes }
 
+    // 对话用的 GGUF 模型（下载库 + 导入）也在文件管理里显示，可以查看大小和删除
+    val ggufGroups = runCatching {
+        ChatSession.hub(context).library.list().map { g ->
+            ModelGroup(
+                id = "gguf:" + g.file.absolutePath,
+                displayName = "GGUF · " + g.name.removeSuffix(".gguf"),
+                files = listOf(ModelFileItem(displayName = g.name, file = g.file, sizeBytes = g.sizeBytes, isBuiltIn = false)),
+                totalSizeBytes = g.sizeBytes,
+                isBuiltIn = false,
+                supportedImageTypes = "gguf"
+            )
+        }
+    }.getOrDefault(emptyList())
+
     val builtIn = mutableListOf<ModelGroup>()
     if (TaggerEngine.hasBuiltInModelAsset(context)) {
         builtIn.add(
@@ -8728,7 +8743,7 @@ private fun listModelGroups(context: Context): List<ModelGroup> {
             )
         )
     }
-    return builtIn + grouped
+    return builtIn + grouped + ggufGroups
 }
 
 @Composable

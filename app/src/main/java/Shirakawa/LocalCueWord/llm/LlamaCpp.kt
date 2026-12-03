@@ -127,7 +127,14 @@ class LlamaCppEngine(
                 h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), "", false)
                 note = "CPU（${note.substringBefore(' ')} 加载失败，已自动回落${if (why.isNotBlank()) "：$why" else ""}）"
             }
-            if (h == 0L) return Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "模型加载失败" }))
+            if (h == 0L) {
+                val err = LlamaNative.nativeLastError()
+                val arch = Regex("unknown model architecture: '([^']+)'").find(err)?.groupValues?.get(1)
+                val msg = if (arch != null)
+                    "当前内置的 llama.cpp 还不支持「$arch」架构（语音/多模态等非文本对话模型常见）。请换成 Qwen3 / Llama / Gemma / Phi 等文本对话 GGUF。"
+                else err.ifBlank { "模型加载失败" }
+                return Result.failure(IllegalStateException(msg))
+            }
             lastDeviceNote = note
             handle = h
         }
