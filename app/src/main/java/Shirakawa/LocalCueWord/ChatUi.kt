@@ -125,11 +125,17 @@ private fun tr(zh: String, en: String): String = I18n.pick(zh, en)
 val ChatTabIcon: ImageVector get() = Icons.Filled.Chat
 fun chatTabLabel(): String = tr("对话", "Chat")
 
+/** 用户明确要求搜索时（“搜一下”“联网查”“search …”），发送前直接先搜；其余情况由 AI 自己判断要不要搜。 */
+private fun wantsSearch(text: String): Boolean =
+    Regex("(搜索|搜一下|搜搜|联网|上网查|查一下|查查|google|search)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
 /** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
 private fun capabilityNote(c: Context): String {
     // 只当背景信息，要求自然使用、不要提机制，避免模型变成“搜索工具”口吻
-    val web = if (LlmPrefs.searchEnabled(c)) "；开启联网搜索时，参考资料会附在用户消息前，与问题相关时再用并标注编号" else ""
-    return "\n\n（背景：用户发图时消息里会附带识别出的标签$web。自然地使用即可，不必提及这些机制。）"
+    val web = if (LlmPrefs.searchMode(c) == "api")
+        "\n你可以联网搜索，但只在用户明确要求、或你确实不知道（需要最新信息）时才用：这时只输出一行 [[search: 关键词]] 然后停止，应用会把搜索结果交给你再继续回答。平时正常聊天，不要搜索。"
+    else ""
+    return "\n\n（背景：用户发图时消息里会附带识别出的标签，自然地使用即可。）$web"
 }
 
 // ───────────────────────── 设置项 ─────────────────────────
@@ -167,6 +173,19 @@ object LlmPrefs {
     fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
     fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "ddg") ?: "ddg")
     fun searchKey(c: Context, p: SearchProvider): String = sp(c).getString("search_key_${p.id}", "") ?: ""
+    /** api = 应用自己调用搜索服务；official = 用 API 模型厂商自带的搜索 */
+    fun searchSource(c: Context): String = if (sp(c).getString("search_source", "api") == "official") "official" else "api"
+
+    /** 当前 API 模型是否支持官方搜索（本地 GGUF 一律不支持）。 */
+    fun officialSupported(c: Context): Boolean = mode(c) == "api" && OfficialSearch.supports(baseUrl(c), model(c))
+
+    /** off / api / official：综合开关、来源和模型支持情况，官方搜索不被支持时退回 API 搜索。 */
+    fun searchMode(c: Context): String = when {
+        !searchEnabled(c) -> "off"
+        searchSource(c) == "official" && officialSupported(c) -> "official"
+        else -> "api"
+    }
+
     fun searchCount(c: Context): Int = sp(c).getInt("search_count", 5).coerceIn(1, 10)
 
     fun putString(c: Context, key: String, value: String) = sp(c).edit().putString(key, value).apply()
@@ -230,7 +249,7 @@ object ChatSession {
     fun chat(context: Context): ChatController {
         controller?.let { return it }
         val app = context.applicationContext
-        val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) })
+        val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) }, { LlmPrefs.searchMode(app) == "official" })
         val llama = llamaEngine(app)
         mode = LlmPrefs.mode(app)
         tagTool = TagImageTool(app) { pendingImage }
@@ -241,6 +260,13 @@ object ChatSession {
             agentEnabled = { false },
             // 把本应用接入的能力告诉模型，它才知道自己“有”这些功能，不会说“我无法联网/看图”
             systemPrompt = { PromptStore.activeText(app) + capabilityNote(app) },
+            searchAllowed = { LlmPrefs.searchMode(app) == "api" },
+            searchTool = { q ->
+                val p = LlmPrefs.searchProvider(app)
+                val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), q, LlmPrefs.searchCount(app))
+                if (hits.isEmpty()) error("没有搜到结果")
+                WebSearch.toContext(hits)
+            },
             onChange = { state = it }
         )
         controller = c
@@ -276,7 +302,7 @@ object ChatSession {
             // 联网搜索：失败不影响正常对话，只在回复前加一条提示
             var ctx: String? = null
             var failMsg: String? = null
-            if (LlmPrefs.searchEnabled(app) && text.isNotBlank()) {
+            if (LlmPrefs.searchMode(app) == "api" && wantsSearch(text)) {
                 val p = LlmPrefs.searchProvider(app)
                 ctx = runCatching {
                     val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), text, LlmPrefs.searchCount(app))
@@ -1276,7 +1302,7 @@ private fun WebSearchCard() {
     var count by remember { mutableStateOf(LlmPrefs.searchCount(context)) }
     SectionCard(tr("联网搜索", "Web search"), Icons.Filled.Search) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("发送前先搜索并把结果交给模型", "Search before sending and give results to the model"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(tr("允许 AI 联网搜索（你要求或 AI 需要时才搜）", "Allow AI to search the web (only when asked or needed)"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Switch(checked = enabled, onCheckedChange = { enabled = it; LlmPrefs.setSearchEnabled(context, it) })
         }
         Segmented(
@@ -1502,6 +1528,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
     var apiError by remember { mutableStateOf<String?>(null) }
     var apiLoading by remember { mutableStateOf(false) }
     val device = remember { mutableStateOf(LlmPrefs.device(context)) }
+    var searchSrc by remember { mutableStateOf(LlmPrefs.searchSource(context)) }
     var editing by remember { mutableStateOf<PromptPreset?>(null) }
     var refresh by remember { mutableStateOf(0) }
 
@@ -1572,6 +1599,24 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
                         } else {
                             item {
                                 Text(HfApi.hostOf(base).ifEmpty { base }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                            item {
+                                // 联网搜索来源：自动识别该 API 模型有没有官方搜索，不支持就禁用
+                                val official = OfficialSearch.provider(base, LlmPrefs.model(context))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                                    Text(tr("联网搜索来源", "Web search source"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Segmented(
+                                        options = listOf("api" to tr("API 搜索", "App search"), "official" to tr("官方搜索", "Official")),
+                                        selected = if (official == null) "api" else searchSrc,
+                                        onSelect = { searchSrc = it; LlmPrefs.putString(context, "search_source", it) },
+                                        isEnabled = { it != "official" || official != null }
+                                    )
+                                    Text(
+                                        if (official != null) tr("检测到该模型支持官方搜索：$official。选“官方搜索”则由模型厂商自己联网。", "Official search detected: $official.")
+                                        else tr("该模型未检测到官方搜索，只能用“API 搜索”（需在模型页开启联网搜索）。", "No official search detected for this model; only app search is available."),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (apiLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
                             val current = LlmPrefs.model(context)

@@ -105,6 +105,10 @@ class ChatController(
     private val maxAgentSteps: Int = 5,
     /** 返回 false 时即使有工具也走普通对话（真实小模型不适合 ReAct）。 */
     private val agentEnabled: () -> Boolean = { true },
+    /** 模型输出 [[search: 关键词]] 时调用，返回搜索结果文字（失败抛异常）。null = 不提供搜索工具。 */
+    private val searchTool: ((String) -> String)? = null,
+    /** 当前是否允许 AI 自己发起搜索。 */
+    private val searchAllowed: () -> Boolean = { false },
     private val onChange: (ChatState) -> Unit
 ) {
     private val lock = Any()
@@ -200,27 +204,48 @@ class ChatController(
             return true
         }
         executor.execute {
-            val sb = StringBuilder()
-            var lastPublish = 0L
-            val result = runCatching {
-                engine.generate(
-                    history, params,
-                    onToken = { token ->
-                        sb.append(token)
-                        val now = System.currentTimeMillis()
-                        if (now - lastPublish >= publishIntervalMs) {
-                            lastPublish = now
-                            updateAssistant(assistantId, sb.toString(), isError = false, generating = true)
-                        }
-                    },
-                    isCancelled = { cancelFlag.get() }
-                ).getOrThrow()
-            }
-            val failure = result.exceptionOrNull()
-            if (failure != null && sb.isEmpty()) {
-                updateAssistant(assistantId, failure.message ?: "生成失败", isError = true, generating = false)
-            } else {
-                updateAssistant(assistantId, sb.toString(), isError = false, generating = false)
+            var curHistory = history
+            var curId = assistantId
+            var rounds = 0
+            while (true) {
+                val sb = StringBuilder()
+                var lastPublish = 0L
+                val result = runCatching {
+                    engine.generate(
+                        curHistory, params,
+                        onToken = { token ->
+                            sb.append(token)
+                            val now = System.currentTimeMillis()
+                            if (now - lastPublish >= publishIntervalMs) {
+                                lastPublish = now
+                                updateAssistant(curId, sb.toString(), isError = false, generating = true)
+                            }
+                        },
+                        isCancelled = { cancelFlag.get() }
+                    ).getOrThrow()
+                }
+                val failure = result.exceptionOrNull()
+                val text = sb.toString()
+                // 模型自己判断需要联网时，输出 [[search: 关键词]]：先搜，再带着结果让它继续回答（最多一轮）
+                val query = if (failure == null && rounds < 1 && searchTool != null && searchAllowed() && !cancelFlag.get())
+                    SEARCH_MARK.find(text)?.groupValues?.get(1)?.trim() else null
+                if (query.isNullOrBlank()) {
+                    if (failure != null && sb.isEmpty()) {
+                        updateAssistant(curId, failure.message ?: "生成失败", isError = true, generating = false)
+                    } else {
+                        updateAssistant(curId, text, isError = false, generating = false)
+                    }
+                    break
+                }
+                removeMessage(curId)
+                addMessage(ChatKind.ACTION, query, title = "web_search")
+                val found = runCatching { searchTool!!.invoke(query) }
+                addMessage(ChatKind.OBSERVATION, found.getOrElse { "搜索失败：" + (it.message ?: "") }, title = "web_search", isError = found.isFailure)
+                curId = addMessage(ChatKind.TEXT, "")
+                curHistory = history +
+                    ChatMessage(0L, ChatRole.ASSISTANT, "[[search: $query]]") +
+                    ChatMessage(0L, ChatRole.USER, "[搜索结果]\n" + found.getOrElse { "（搜索失败，请凭已有知识回答，并说明没能联网）" } + "\n\n请根据以上结果回答我刚才的问题；与问题相关时标注来源编号。不要再输出 [[search: ...]]。")
+                rounds++
             }
         }
         return true
@@ -311,6 +336,7 @@ class ChatController(
     }
 
     companion object {
+        private val SEARCH_MARK = Regex("\\[\\[search:\\s*(.+?)\\s*\\]\\]")
         const val DEFAULT_SYSTEM_PROMPT = "你是一个友好、自然的中文助手，像朋友一样聊天，回答简短清楚。不确定时直接说明。"
     }
 }
