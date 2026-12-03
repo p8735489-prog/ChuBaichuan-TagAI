@@ -8,15 +8,18 @@ import java.net.URL
 import java.net.URLEncoder
 
 /** 支持的联网搜索服务（与 PocketPal 一致）。用户自己填 API Key。 */
-enum class SearchProvider(val id: String, val label: String) {
+enum class SearchProvider(val id: String, val label: String, val needsKey: Boolean = true) {
+    /** 免 Key：抓 DuckDuckGo 的网页版结果。 */
+    DDG("ddg", "DuckDuckGo", false),
+    /** Key 可留空：留空时走 You.com 官方免费 MCP 端点（无需注册）；填了 Key 就用 REST 接口。 */
+    YOU("you", "You.com", false),
     TAVILY("tavily", "Tavily"),
     BRAVE("brave", "Brave"),
     EXA("exa", "Exa"),
-    FIRECRAWL("firecrawl", "Firecrawl"),
-    YOU("you", "You.com");
+    FIRECRAWL("firecrawl", "Firecrawl");
 
     companion object {
-        fun fromId(id: String) = values().firstOrNull { it.id == id } ?: TAVILY
+        fun fromId(id: String) = values().firstOrNull { it.id == id } ?: DDG
     }
 }
 
@@ -27,10 +30,12 @@ object WebSearch {
     private const val TIMEOUT = 15000
 
     fun search(p: SearchProvider, key: String, query: String, count: Int): List<SearchHit> {
-        require(key.isNotBlank()) { "未填写 ${p.label} 的 API Key" }
+        require(!p.needsKey || key.isNotBlank()) { "未填写 ${p.label} 的 API Key" }
         val q = query.trim().take(400)
         val n = count.coerceIn(1, 10)
         val enc = URLEncoder.encode(q, "UTF-8")
+        if (p == SearchProvider.DDG) return duckDuckGo(q, n)
+        if (p == SearchProvider.YOU && key.isBlank()) return youFree(q, n)
         val json = when (p) {
             SearchProvider.TAVILY -> post("https://api.tavily.com/search", null,
                 """{"api_key":${s(key)},"query":${s(q)},"max_results":$n}""")
@@ -40,14 +45,16 @@ object WebSearch {
                 """{"query":${s(q)},"limit":$n}""")
             SearchProvider.BRAVE -> get("https://api.search.brave.com/res/v1/web/search?q=$enc&count=$n",
                 mapOf("X-Subscription-Token" to key, "Accept" to "application/json"))
-            SearchProvider.YOU -> get("https://api.ydc-index.io/search?query=$enc", mapOf("X-API-Key" to key))
+            SearchProvider.YOU -> get("https://ydc-index.io/v1/search?query=$enc&count=$n", mapOf("X-API-Key" to key))
+            SearchProvider.DDG -> ""
         }
         val root = MiniJson.parse(json).asObject() ?: return emptyList()
         val items: List<Any?> = when (p) {
             SearchProvider.TAVILY, SearchProvider.EXA -> root["results"].asList()
             SearchProvider.FIRECRAWL -> root["data"].asList()
             SearchProvider.BRAVE -> root["web"].asObject()?.get("results").asList()
-            SearchProvider.YOU -> root["hits"].asList() ?: root["results"].asObject()?.get("web").asList()
+            SearchProvider.YOU -> root["results"].asObject()?.get("web").asList() ?: root["hits"].asList()
+            SearchProvider.DDG -> null
         } ?: emptyList()
         return items.mapNotNull { it.asObject() }.map { o ->
             SearchHit(
@@ -64,6 +71,63 @@ object WebSearch {
         "[${i + 1}] ${h.title}\n${h.url}\n${h.snippet}"
     }
 
+    // ── DuckDuckGo（免 Key）：解析网页版结果 ──
+    private fun duckDuckGo(q: String, n: Int): List<SearchHit> {
+        val html = call("https://html.duckduckgo.com/html/", "POST", mapOf("User-Agent" to "Mozilla/5.0 (Android) CueWord"),
+            "q=" + URLEncoder.encode(q, "UTF-8"), "application/x-www-form-urlencoded")
+        val link = Regex("<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+        val snip = Regex("<a[^>]*class=\"result__snippet\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+        val snippets = snip.findAll(html).map { clean(it.groupValues[1]) }.toList()
+        return link.findAll(html).mapIndexed { i, m ->
+            var url = m.groupValues[1].replace("&amp;", "&")
+            // 结果链接是 //duckduckgo.com/l/?uddg=<编码后的真实地址>
+            Regex("uddg=([^&]+)").find(url)?.let { url = java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }
+            SearchHit(clean(m.groupValues[2]), url, snippets.getOrElse(i) { "" }.take(500))
+        }.filter { it.url.startsWith("http") }.take(n).toList()
+    }
+
+    private fun clean(s: String) = s.replace(Regex("<[^>]+>"), "")
+        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">")
+        .replace(Regex("\\s+"), " ").trim()
+
+    // ── You.com 免费 MCP 端点（官方文档：无需 API Key，工具名 you-search）──
+    private fun youFree(q: String, n: Int): List<SearchHit> {
+        val url = "https://api.you.com/mcp/free"
+        val hdr = mutableMapOf("Accept" to "application/json, text/event-stream")
+        val init = mcp(url, hdr, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"CueWord\",\"version\":\"1\"}}}")
+        init.second?.let { hdr["Mcp-Session-Id"] = it }
+        runCatching { mcp(url, hdr, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") }
+        val res = mcp(url, hdr, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"you-search\",\"arguments\":{\"query\":" + s(q) + "}}}").first
+        val root = MiniJson.parse(res).asObject() ?: return emptyList()
+        val text = root["result"].asObject()?.get("content").asList()?.mapNotNull { it.asObject()?.get("text").asString() }?.joinToString("\n").orEmpty()
+        if (text.isBlank()) return emptyList()
+        // 返回的是整段文字：能解析成 JSON 就按结果项处理，否则整段当一条资料
+        val parsed = runCatching { MiniJson.parse(text) }.getOrNull()
+        val list = parsed.asList() ?: parsed.asObject()?.get("results").asObject()?.get("web").asList() ?: parsed.asObject()?.get("results").asList()
+        if (list != null) return list.mapNotNull { it.asObject() }.map {
+            SearchHit((it["title"].asString() ?: "").trim(), (it["url"].asString() ?: "").trim(),
+                (it["description"].asString() ?: it["snippets"].asList()?.firstOrNull().asString() ?: "").trim().take(500))
+        }.filter { it.url.isNotEmpty() }.take(n)
+        return listOf(SearchHit("You.com", "https://you.com", text.take(2500)))
+    }
+
+    /** 发一次 MCP(JSON-RPC over HTTP)请求；返回（JSON 文本, 会话 id）。服务端可能回 SSE，这里取 data: 行。 */
+    private fun mcp(url: String, headers: Map<String, String>, body: String): Pair<String, String?> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.connectTimeout = TIMEOUT; c.readTimeout = TIMEOUT; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val raw = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) error("You.com 免费端点返回 HTTP $code ${raw.take(120)}")
+            val json = if (raw.trimStart().startsWith("{")) raw
+                else raw.lines().filter { it.startsWith("data:") }.map { it.removePrefix("data:").trim() }.lastOrNull { it.startsWith("{") } ?: "{}"
+            return json to c.getHeaderField("Mcp-Session-Id")
+        } finally { c.disconnect() }
+    }
+
     private fun s(v: String): String = buildString {
         append('"')
         for (c in v) when (c) {
@@ -76,7 +140,7 @@ object WebSearch {
     private fun post(url: String, headers: Map<String, String>?, body: String) = call(url, "POST", headers, body)
     private fun get(url: String, headers: Map<String, String>?) = call(url, "GET", headers, null)
 
-    private fun call(url: String, method: String, headers: Map<String, String>?, body: String?): String {
+    private fun call(url: String, method: String, headers: Map<String, String>?, body: String?, contentType: String = "application/json"): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -85,7 +149,7 @@ object WebSearch {
             headers?.forEach { (k, v) -> c.setRequestProperty(k, v) }
             if (body != null) {
                 c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Content-Type", contentType)
                 c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val code = c.responseCode

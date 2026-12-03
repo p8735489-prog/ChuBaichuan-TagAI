@@ -125,6 +125,16 @@ private fun tr(zh: String, en: String): String = I18n.pick(zh, en)
 val ChatTabIcon: ImageVector get() = Icons.Filled.Chat
 fun chatTabLabel(): String = tr("对话", "Chat")
 
+/** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
+private fun capabilityNote(c: Context): String {
+    val sb = StringBuilder("\n\n[应用已接入的能力]\n")
+    sb.append("- 图片：用户发图片时，应用会先用反推模型识别出标签，并以“图片识别出的标签: …”附在用户消息里；你可以直接使用这些标签，不要说自己看不到图片。\n")
+    if (LlmPrefs.searchEnabled(c)) sb.append("- 联网搜索：已开启。需要时应用会先联网搜索，并把“联网搜索结果”（带编号和链接）附在用户消息前；请基于它回答并标注来源编号，不要说自己无法联网。\n")
+    else sb.append("- 联网搜索：当前未开启（用户可点输入框里的地球按钮开启）。\n")
+    sb.append("只在确实用到时才提这些能力，不要主动介绍。")
+    return sb.toString()
+}
+
 // ───────────────────────── 设置项 ─────────────────────────
 
 /** 对话后端、下载源、推理设备的偏好。 */
@@ -158,7 +168,7 @@ object LlmPrefs {
     // ── 联网搜索 ──
     fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
     fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
-    fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "tavily") ?: "tavily")
+    fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "ddg") ?: "ddg")
     fun searchKey(c: Context, p: SearchProvider): String = sp(c).getString("search_key_${p.id}", "") ?: ""
     fun searchCount(c: Context): Int = sp(c).getInt("search_count", 5).coerceIn(1, 10)
 
@@ -232,7 +242,8 @@ object ChatSession {
             // 真实的小模型不擅长严格的 ReAct 格式，本机 GGUF 走普通对话；轻量助手和 API 仍走智能体
             // 对话只用来识别 / 扩写 tag，不做智能体（ReAct）
             agentEnabled = { false },
-            systemPrompt = { PromptStore.activeText(app) },
+            // 把本应用接入的能力告诉模型，它才知道自己“有”这些功能，不会说“我无法联网/看图”
+            systemPrompt = { PromptStore.activeText(app) + capabilityNote(app) },
             onChange = { state = it }
         )
         controller = c
@@ -1252,7 +1263,7 @@ private fun DeviceCard() {
         )
         Text(
             tr("本机引擎是 llama.cpp。检测到的设备：", "On-device engine: llama.cpp. Detected devices: ") + (ChatSession.llamaEngine(context).let { LlamaNative.deviceSummary() }) +
-                tr("。GPU 优先用 OpenCL（Adreno），否则 Vulkan；NPU 是高通 Hexagon，属实验性功能，只支持部分量化格式（如 Q4_0 / Q8_0）；加速设备加载失败会自动回落 CPU。", ". GPU prefers OpenCL (Adreno), otherwise Vulkan; NPU is Qualcomm Hexagon, experimental and limited to some quantizations (e.g. Q4_0 / Q8_0); if an accelerator fails to load, it falls back to CPU."),
+                tr("。GPU 优先用 OpenCL（Adreno），否则 Vulkan；NPU 是高通 Hexagon，按 llama.cpp 的限制只支持 Q4_0 / Q8_0 量化；其他量化会自动切换到 OpenCL（同样只支持这两种时再回落 CPU）。", ". GPU prefers OpenCL (Adreno), otherwise Vulkan; NPU is Qualcomm Hexagon, per llama.cpp it only supports Q4_0 / Q8_0 quantization; other quantizations switch to OpenCL automatically, and to CPU when that is unsupported too."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1276,12 +1287,20 @@ private fun WebSearchCard() {
             selected = provider.id,
             onSelect = { provider = SearchProvider.fromId(it); LlmPrefs.putString(context, "search_provider", it) }
         )
-        OutlinedTextField(
-            value = key, onValueChange = { key = it; LlmPrefs.putString(context, "search_key_${provider.id}", it.trim()) },
-            label = { Text("${provider.label} API Key") }, singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()
-        )
+        if (provider == SearchProvider.DDG) {
+            Text(tr("DuckDuckGo 不需要 API Key，直接可用。", "DuckDuckGo needs no API key and works out of the box."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            OutlinedTextField(
+                value = key, onValueChange = { key = it; LlmPrefs.putString(context, "search_key_${provider.id}", it.trim()) },
+                label = { Text(if (provider.needsKey) "${provider.label} API Key" else tr("API Key（可留空）", "API Key (optional)")) },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()
+            )
+            if (!provider.needsKey) Text(tr("留空时使用 You.com 官方免费端点，无需注册。", "Leave empty to use You.com's official free endpoint (no sign-up)."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Segmented(
             options = listOf(3, 5, 8).map { it.toString() to tr("$it 条", "$it results") },
             selected = count.toString(),
@@ -1539,7 +1558,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
                                     onSelect = { device.value = it; LlmPrefs.putString(context, "device", it) }
                                 )
                                 Text(
-                                    tr("设备改动在下次加载模型时生效。NPU/GPU 不可用或加载失败时会自动回落 CPU。", "Device changes apply the next time a model loads. If NPU/GPU is unavailable or fails, it falls back to CPU."),
+                                    tr("设备改动在下次加载模型时生效。NPU 只支持 Q4_0 / Q8_0 量化，其他量化会自动切换到 OpenCL，不支持再用 CPU。", "Device changes apply the next time a model loads. NPU only supports Q4_0 / Q8_0; other quantizations switch to OpenCL automatically, then CPU."),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedButton(onClick = onOpenModels, modifier = Modifier.fillMaxWidth()) {
