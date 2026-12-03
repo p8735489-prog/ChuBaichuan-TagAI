@@ -467,10 +467,32 @@ fun WaifuTaggerCNTheme(
     useCustomBackgroundStyle: Boolean = false,
     monetPalette: String = "device",
     darkTheme: Boolean? = null,
+    /** 纯 Material 3：直接用系统莫奈方案（不做混色/改色），M3 Expressive 圆角。 */
+    pureM3: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val dark = darkTheme ?: isSystemInDarkTheme()
     val context = LocalContext.current
+
+    if (pureM3) {
+        val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
+        }
+        MaterialTheme(
+            colorScheme = scheme,
+            shapes = androidx.compose.material3.Shapes(
+                extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                small = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                medium = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                large = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+                extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(40.dp)
+            ),
+            content = content
+        )
+        return
+    }
 
     val baseColorScheme = when {
         useCustomBackgroundStyle -> customBackgroundScheme(monetPalette, dark)
