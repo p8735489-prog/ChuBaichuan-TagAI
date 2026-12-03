@@ -537,8 +537,18 @@ fun WaifuTaggerCNTheme(
         )
     }
 
+    // 自定义配色没有给 surfaceContainer 系列赋值时会落回默认的淡紫色，导致底部导航与页面不是一个色系；
+    // 这里统一从当前配色的 surface + primary 混合出来，莫奈取色/自定义主色都会生效。
+    val themedScheme = colorScheme.copy(
+        surfaceContainerLowest = colorScheme.surface,
+        surfaceContainerLow = blendColors(colorScheme.surface, colorScheme.primary, 0.03f),
+        surfaceContainer = blendColors(colorScheme.surface, colorScheme.primary, 0.06f),
+        surfaceContainerHigh = blendColors(colorScheme.surface, colorScheme.primary, 0.09f),
+        surfaceContainerHighest = blendColors(colorScheme.surface, colorScheme.primary, 0.12f)
+    )
+
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = themedScheme,
         // Material 3 Expressive：更大的圆角（卡片、对话框、底部面板、菜单都用这套）
         shapes = androidx.compose.material3.Shapes(
             extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),

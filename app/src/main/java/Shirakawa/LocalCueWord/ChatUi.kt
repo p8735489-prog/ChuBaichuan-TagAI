@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -74,6 +75,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +89,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.surfaceColorAtElevation
@@ -143,6 +147,13 @@ object LlmPrefs {
 
     /** 推理线程：用大约 3/4 的核心，留一些给界面。 */
     fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceIn(2, 8)
+
+    // ── 联网搜索 ──
+    fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
+    fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
+    fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "tavily") ?: "tavily")
+    fun searchKey(c: Context, p: SearchProvider): String = sp(c).getString("search_key_${p.id}", "") ?: ""
+    fun searchCount(c: Context): Int = sp(c).getInt("search_count", 5).coerceIn(1, 10)
 
     fun putString(c: Context, key: String, value: String) = sp(c).edit().putString(key, value).apply()
 
@@ -233,15 +244,32 @@ object ChatSession {
         val app = context.applicationContext
         val c = chat(app)
         val uri = pendingImage
-        if (uri == null) { c.send(text); return }
         val tool = tagTool
         pendingImage = null
         Thread {
-            val tags = runCatching { tool?.run(emptyMap()) ?: "" }
-                .map { it.substringAfter("：\n", it) }
-                .getOrElse { "(" + (it.message ?: "failed") + ")" }
-            val head = text.ifBlank { tr("请整理这些标签", "Please tidy these tags") }
-            c.send("$head\n\n${tr("图片识别出的标签", "Tags recognised from the image")}: $tags")
+            var body = text
+            if (uri != null) {
+                val tags = runCatching { tool?.run(emptyMap()) ?: "" }
+                    .map { it.substringAfter("：\n", it) }
+                    .getOrElse { "(" + (it.message ?: "failed") + ")" }
+                val head = text.ifBlank { tr("请整理这些标签", "Please tidy these tags") }
+                body = "$head\n\n${tr("图片识别出的标签", "Tags recognised from the image")}: $tags"
+            }
+            // 联网搜索：失败不影响正常对话，只在回复前加一条提示
+            var ctx: String? = null
+            var failMsg: String? = null
+            if (LlmPrefs.searchEnabled(app) && text.isNotBlank()) {
+                val p = LlmPrefs.searchProvider(app)
+                ctx = runCatching {
+                    val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), text, LlmPrefs.searchCount(app))
+                    if (hits.isEmpty()) null
+                    else tr("以下是联网搜索结果，请参考并在回答中注明来源编号：\n", "Web search results below; use them and cite the numbers:\n") + WebSearch.toContext(hits)
+                }.getOrElse {
+                    failMsg = tr("联网搜索失败：", "Web search failed: ") + (it.message ?: "")
+                    null
+                }
+            }
+            if (c.send(body, ctx) && failMsg != null) c.setNotice(failMsg)
         }.start()
     }
 
@@ -602,7 +630,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
         )
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(32.dp)) {
             if (state.messages.isEmpty()) {
                 ChatEmptyState(mode = mode, onPick = { input = it })
             } else {
@@ -616,12 +644,6 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                         Box(Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
                     }
                 }
-                // 顶部渐变：消息滚到顶栏下面时柔和淡出（浅色模式是白色，深色模式跟随背景色；做法参考 Agora 输入栏的渐变）
-                val fade = MaterialTheme.colorScheme.background
-                Box(
-                    Modifier.fillMaxWidth().height(28.dp).align(Alignment.TopCenter)
-                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(fade, fade.copy(alpha = 0f))))
-                )
             }
         }
 
@@ -722,6 +744,14 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image"), modifier = Modifier.size(22.dp))
+                        }
+                        var webOn by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
+                        IconButton(
+                            onClick = { webOn = !webOn; LlmPrefs.setSearchEnabled(context, webOn) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.Public, contentDescription = tr("联网搜索", "Web search"), modifier = Modifier.size(22.dp),
+                                tint = if (webOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         ComposerModelChip(
                             label = pillLabel,
@@ -979,6 +1009,7 @@ fun GgufHubSection() {
         LocalModelsCard(hub)
         BackendCard()
         DeviceCard()
+        WebSearchCard()
     }
 }
 
@@ -1107,6 +1138,39 @@ private fun DeviceCard() {
         )
     }
 }
+
+@Composable
+private fun WebSearchCard() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
+    var provider by remember { mutableStateOf(LlmPrefs.searchProvider(context)) }
+    var key by remember(provider) { mutableStateOf(LlmPrefs.searchKey(context, provider)) }
+    var count by remember { mutableStateOf(LlmPrefs.searchCount(context)) }
+    SectionCard(tr("联网搜索", "Web search"), Icons.Filled.Search) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("发送前先搜索并把结果交给模型", "Search before sending and give results to the model"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = enabled, onCheckedChange = { enabled = it; LlmPrefs.setSearchEnabled(context, it) })
+        }
+        Segmented(
+            options = SearchProvider.values().map { it.id to it.label },
+            selected = provider.id,
+            onSelect = { provider = SearchProvider.fromId(it); LlmPrefs.putString(context, "search_provider", it) }
+        )
+        OutlinedTextField(
+            value = key, onValueChange = { key = it; LlmPrefs.putString(context, "search_key_${provider.id}", it.trim()) },
+            label = { Text("${provider.label} API Key") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()
+        )
+        Segmented(
+            options = listOf(3, 5, 8).map { it.toString() to tr("$it 条", "$it results") },
+            selected = count.toString(),
+            onSelect = { count = it.toInt(); LlmPrefsSetCount(context, count) }
+        )
+    }
+}
+
+private fun LlmPrefsSetCount(c: Context, n: Int) { c.getSharedPreferences("llm_prefs", Context.MODE_PRIVATE).edit().putInt("search_count", n).apply() }
 
 @Composable
 private fun SearchCard(hub: GgufHub) {
@@ -1355,7 +1419,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
                                     onSelect = { device.value = it; LlmPrefs.putString(context, "device", it) }
                                 )
                                 Text(
-                                    tr("设备改动在下次加载模型时生效。NPU 暂未支持，会按 GPU/CPU 运行。", "Device changes apply the next time a model loads. NPU is not supported yet and runs on GPU/CPU."),
+                                    tr("设备改动在下次加载模型时生效。NPU/GPU 不可用或加载失败时会自动回落 CPU。", "Device changes apply the next time a model loads. If NPU/GPU is unavailable or fails, it falls back to CPU."),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedButton(onClick = onOpenModels, modifier = Modifier.fillMaxWidth()) {
@@ -1484,3 +1548,24 @@ private fun PromptEditDialog(initial: PromptPreset, onDismiss: () -> Unit, onSav
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) } }
     )
 }
+
+
+/**
+ * 顶部渐隐：用遮罩把内容的上边缘淡出到透明（Agora 的做法是白色渐变，这里改成遮罩，
+ * 这样不论背景是纯色、渐变还是自定义图片，都不会出现一块“贴纸”）。
+ */
+private fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier =
+    this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val h = height.toPx()
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startY = 0f,
+                    endY = h
+                ),
+                size = androidx.compose.ui.geometry.Size(size.width, h),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
+            )
+        }
