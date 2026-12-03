@@ -66,7 +66,7 @@ class OpenAiCompatEngine(
                         if (!thinking) { thinking = true; onToken("💭 ") }
                         onToken(token.removePrefix(REASON))
                     } else if (token.isNotEmpty()) {
-                        if (thinking) { thinking = false; onToken("\n\n") }
+                        if (thinking) { thinking = false; onToken(THINK_END) }
                         onToken(token)
                     }
                 }
@@ -79,6 +79,8 @@ class OpenAiCompatEngine(
     companion object {
         private const val DONE = "\u0000DONE"
         private const val REASON = "\u0001"
+        /** 思考内容与正文的分隔（不可见字符，思考文字里的空行不会误判）。 */
+        const val THINK_END = "\u2063"
 
         /** 用户可能填 http://host:8080、http://host:8080/v1 或完整的 /chat/completions。 */
         fun chatUrl(base: String): String {

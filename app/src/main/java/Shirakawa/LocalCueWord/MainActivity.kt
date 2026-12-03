@@ -3236,7 +3236,7 @@ fun TaggerScreen(
                 // 折叠态时也避免标题行贴住内容。
                 .padding(top = 8.dp, bottom = 14.dp)
                 // 向上滚动时顶部渐隐，所有主页面（含识别）统一；标题折叠变小后跟着上移
-                .fadeTopEdgeWhenScrolled({ mainScrollState.value }, 28.dp)
+                .fadeTopEdgeWhenScrolled({ mainScrollState.value }, 14.dp)
                 // 关键 —— 把滚动事件转发给 LargeTopAppBar 的 scrollBehavior，
                 // 这样 topbar 才能根据滚动距离自动从展开态折叠为收起态。
                 .nestedScroll(topBarScrollBehavior.nestedScrollConnection)

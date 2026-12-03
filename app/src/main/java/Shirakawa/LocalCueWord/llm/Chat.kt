@@ -17,7 +17,11 @@ data class ChatMessage(
     val isError: Boolean = false,
     val kind: ChatKind = ChatKind.TEXT,
     /** 卡片标题，如工具名。 */
-    val title: String = ""
+    val title: String = "",
+    /** 界面上显示的文字；为空则显示 content（发给模型的文字可能带有识别出的标签、搜索资料等，不必让用户看到）。 */
+    val displayText: String? = null,
+    /** 随消息发送的图片（content:// 或 file:// 的 URI 字符串），在气泡里显示缩略图。 */
+    val imageUri: String? = null
 )
 
 data class GenerationParams(
@@ -154,7 +158,7 @@ class ChatController(
     }
 
     /** 发送一条用户消息并开始生成。正在生成或加载时返回 false。 */
-    fun send(text: String, context: String? = null): Boolean {
+    fun send(text: String, context: String? = null, displayText: String? = null, imageUri: String? = null): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
         val engine = engineProvider()
@@ -163,7 +167,7 @@ class ChatController(
         val assistantId: Long
         synchronized(lock) {
             if (state.isGenerating || state.isLoadingModel) return false
-            val userMsg = ChatMessage(nextId++, ChatRole.USER, trimmed)
+            val userMsg = ChatMessage(nextId++, ChatRole.USER, trimmed, displayText = displayText, imageUri = imageUri)
             if (!engine.isAvailable || state.loadedModelName == null) {
                 val why = if (!engine.isAvailable) "还没有配置对话后端。请到【模型】页填写 API 地址（如局域网的 llama-server / Ollama）。"
                 else "请先到【模型】页配置对话后端。"
@@ -307,6 +311,6 @@ class ChatController(
     }
 
     companion object {
-        const val DEFAULT_SYSTEM_PROMPT = "你是一个简洁、友好的中文助手。回答要准确，不确定时直接说明。"
+        const val DEFAULT_SYSTEM_PROMPT = "你是一个简洁的中文助手。直接给出结果，不要寒暄、开场白、道歉或总结，不重复用户的话。不确定时一句话说明。"
     }
 }
