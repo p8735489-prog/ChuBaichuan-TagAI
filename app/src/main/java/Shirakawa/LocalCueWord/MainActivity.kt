@@ -139,6 +139,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -3164,14 +3165,7 @@ fun TaggerScreen(
                         scrolledContainerColor = Color.Transparent
                     )
                 )
-                4 -> TopAppBar(
-                    title = { Text(chatTabLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
-                    actions = { SettingsActionButton(onClick = { selectedMainTab = 3 }) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent
-                    )
-                )
+                4 -> Unit // 对话页沉浸式：没有系统标题栏，顶栏由页面自己画
                 3 -> MediumTopAppBar(
                     navigationIcon = {
                         IconButton(onClick = { selectedMainTab = 0 }) {
@@ -3195,53 +3189,22 @@ fun TaggerScreen(
             }
         },
         bottomBar = {
-            // Material 3 底部导航栏：4 个一级目的地（设置通过右上角按钮进入，不在这里）
-            val tabs = listOf(
-                Triple(0, stringResource(R.string.main_tab_recognition), Icons.Filled.AutoAwesome),
-                Triple(4, chatTabLabel(), ChatTabIcon),
-                Triple(1, stringResource(R.string.main_tab_records), Icons.Filled.History),
-                Triple(2, stringResource(R.string.main_tab_models), Icons.Filled.Memory)
+            // 滑动式底栏（3.4.0 风格）：选中胶囊用弹簧滑到目标位置，手指在栏上横向拖动也能切换
+            IosMorphingSegmentedControl(
+                options = listOf(
+                    Triple("0", stringResource(R.string.main_tab_recognition), Icons.Filled.AutoAwesome),
+                    Triple("4", chatTabLabel(), ChatTabIcon),
+                    Triple("1", stringResource(R.string.main_tab_records), Icons.Filled.History),
+                    Triple("2", stringResource(R.string.main_tab_models), Icons.Filled.Memory)
+                ),
+                current = selectedMainTab.toString(),
+                onSelect = { tabValue -> selectedMainTab = tabValue.toIntOrNull()?.coerceIn(0, 4) ?: 0 },
+                tabBarOpacity = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 0.72f,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .fillMaxWidth()
             )
-            androidx.compose.material3.NavigationBar(
-                // 自定义背景图时让导航栏半透明，保持原来的透明度设置
-                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
-                    alpha = if (useCustomBackgroundStyle) customBackgroundTabBarOpacity else 1f
-                )
-            ) {
-                tabs.forEach { (value, label, icon) ->
-                    val selected = selectedMainTab == value
-                    // 点击图标的动效：选中时弹性放大并轻微上跳，取消时回落（M3 spring 动效）
-                    val scale by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (selected) 1.18f else 1f,
-                        animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-                        ),
-                        label = "tabScale"
-                    )
-                    val lift by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = if (selected) (-1).dp else 0.dp,
-                        animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy
-                        ),
-                        label = "tabLift"
-                    )
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { selectedMainTab = value },
-                        icon = {
-                            Icon(
-                                icon, contentDescription = null,
-                                modifier = Modifier
-                                    .offset(y = lift)
-                                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                            )
-                        },
-                        label = { Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
-                        alwaysShowLabel = true
-                    )
-                }
-            }
         }
     ) { padding ->
         if (selectedMainTab == 4) {
@@ -3249,12 +3212,13 @@ fun TaggerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
+                    .padding(bottom = padding.calculateBottomPadding())
+                    .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding()))
                     // 与其他页面统一 20dp 左右边距，页面之间切换时内容不会左右“跳”
                     .padding(horizontal = 20.dp)
             ) {
                 ChatTabScreen(
+                    onOpenSettings = { selectedMainTab = 3 },
                     onOpenModels = {
                         ChatSession.modelSection = 1
                         selectedMainTab = 2
@@ -3271,6 +3235,8 @@ fun TaggerScreen(
                 // 顶部从 18dp 提到 30dp：大标题/小标题与第一张卡片（图片）之间留出更明确的呼吸感，
                 // 折叠态时也避免标题行贴住内容。
                 .padding(top = 8.dp, bottom = 14.dp)
+                // 向上滚动时顶部渐隐，所有主页面（含识别）统一；标题折叠变小后跟着上移
+                .fadeTopEdgeWhenScrolled({ mainScrollState.value }, 28.dp)
                 // 关键 —— 把滚动事件转发给 LargeTopAppBar 的 scrollBehavior，
                 // 这样 topbar 才能根据滚动距离自动从展开态折叠为收起态。
                 .nestedScroll(topBarScrollBehavior.nestedScrollConnection)
@@ -4776,6 +4742,24 @@ private fun IosMorphingSegmentedControl(
             .clip(RoundedCornerShape(26.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = tabBarOpacity.coerceIn(0f, 1f)))
             .padding(5.dp)
+            // 横向拖动：手指落在哪一格就选哪一格，选中胶囊随之滑动
+            .pointerInput(options.size) {
+                var last = -1
+                detectHorizontalDragGestures(
+                    onDragStart = { last = -1 },
+                    onHorizontalDrag = { change, _ ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val idx = ((change.position.x / w) * options.size).toInt().coerceIn(0, options.size - 1)
+                        if (idx != last) {
+                            last = idx
+                            if (options[idx].first != current) {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(options[idx].first)
+                            }
+                        }
+                    }
+                )
+            }
     ) {
         val segmentWidth = maxWidth / options.size.toFloat()
         val sliderOffset by animateDpAsState(
@@ -4828,11 +4812,16 @@ private fun IosMorphingSegmentedControl(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.2f else 1f,
+                        animationSpec = spring(dampingRatio = 0.45f, stiffness = 380f),
+                        label = "navIconBounce"
+                    )
                     Icon(
                         imageVector = option.third,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(if (selected) 21.dp else 20.dp)
+                        modifier = Modifier.size(21.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -10770,7 +10759,7 @@ internal fun SettingsSegmentButton(
     )
     Box(
         modifier = modifier
-            .height(46.dp)
+            .heightIn(min = 46.dp)
             .alpha(if (enabled) 1f else 0.42f)
             .graphicsLayer {
                 scaleX = scale
@@ -10800,8 +10789,10 @@ internal fun SettingsSegmentButton(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            // 文字多时换行而不是省略号，避免“显示不全”
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
         )
     }
 }
