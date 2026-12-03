@@ -108,13 +108,17 @@ class LlamaCppEngine(
         unload()
         synchronized(lock) {
             val pref = device()
+            var npuSkipped = false
             // auto：能用 GPU 就用 GPU，否则 CPU；NPU 只在用户明确选择时启用（后端还在实验阶段）
             val chosen = when (pref) {
                 "cpu" -> null
-                "npu" -> LlamaNative.pickDevice("npu")
+                // Hexagon 后端目前只能算 Q4_0 / Q8_0 / MXFP4，其他量化（如 Q4_K_M）会卡住不出字：自动改用 GPU/CPU
+                "npu" -> if (Regex("(?i)(q4_0|q8_0|mxfp4)").containsMatchIn(modelFile.name)) LlamaNative.pickDevice("npu")
+                         else null.also { npuSkipped = true }
                 else -> LlamaNative.pickDevice("gpu")
             }
             var note = when {
+                npuSkipped -> "CPU（NPU 只支持 Q4_0 / Q8_0 量化，这个模型不是，已改用 CPU）"
                 chosen == null && (pref == "npu" || pref == "gpu") -> "CPU（这台设备没有可用的${if (pref == "npu") "NPU" else "GPU"}后端）"
                 chosen == null -> "CPU"
                 chosen == "HTP" -> "NPU (Hexagon)"
