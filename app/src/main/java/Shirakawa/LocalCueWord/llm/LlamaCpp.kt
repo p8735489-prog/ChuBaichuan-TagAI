@@ -115,10 +115,22 @@ class LlamaCppEngine(
                 // Hexagon 后端目前只能算 Q4_0 / Q8_0 / MXFP4，其他量化（如 Q4_K_M）会卡住不出字：自动改用 GPU/CPU
                 "npu" -> if (Regex("(?i)(q4_0|q8_0|mxfp4)").containsMatchIn(modelFile.name)) LlamaNative.pickDevice("npu")
                          else null.also { npuSkipped = true }
-                else -> LlamaNative.pickDevice("gpu")
+                // OpenCL(Adreno) 只实现了 Q4_0 / Q8_0，别的量化放上去会卡死：
+                //   auto = 只有 Q4_0/Q8_0 才用 GPU，其余用最稳的 CPU；手动选 GPU 时，非 Q4_0/Q8_0 改用 Vulkan（支持 K-quant）
+                else -> {
+                    val oclOk = Regex("(?i)(q4_0|q8_0)").containsMatchIn(modelFile.name)
+                    val dev = LlamaNative.devices().map { it.name }
+                    when {
+                        pref == "auto" && !oclOk -> null
+                        oclOk -> LlamaNative.pickDevice("gpu")
+                        dev.any { it.startsWith("Vulkan") } -> "Vulkan"
+                        else -> null
+                    }
+                }
             }
             var note = when {
                 npuSkipped -> "CPU（NPU 只支持 Q4_0 / Q8_0 量化，这个模型不是，已改用 CPU）"
+                chosen == null && pref == "auto" -> "CPU（自动模式：非 Q4_0/Q8_0 量化用 CPU 最稳定）"
                 chosen == null && (pref == "npu" || pref == "gpu") -> "CPU（这台设备没有可用的${if (pref == "npu") "NPU" else "GPU"}后端）"
                 chosen == null -> "CPU"
                 chosen == "HTP" -> "NPU (Hexagon)"
