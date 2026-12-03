@@ -146,7 +146,7 @@ object LlmPrefs {
     fun activeGguf(c: Context): String = sp(c).getString("active_gguf", "") ?: ""
 
     /** 推理线程：用大约 3/4 的核心，留一些给界面。 */
-    fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceIn(2, 8)
+    fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
     // ── 联网搜索 ──
     fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
@@ -594,7 +594,11 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
     }
 
     LaunchedEffect(state.messages.size, lastLength) {
-        if (state.messages.isNotEmpty()) listState.scrollToItem(state.messages.size - 1)
+        if (state.messages.isNotEmpty()) {
+            listState.scrollToItem(state.messages.size - 1)
+            // 生成中最后一条会越来越高，滚到它的底部，才看得到最新打出的字
+            if (lastLength > 0) listState.scrollBy(100000f)
+        }
     }
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
@@ -641,7 +645,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
-                        Box(Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
+                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
                     }
                 }
             }
@@ -955,12 +959,13 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
                 if (isFinal && !msg.isError) {
                     Text("Final Answer", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
                 }
-                SelectionContainer {
+                val body: @Composable () -> Unit = {
                     Text(
                         text = if (msg.content.isEmpty() && generating) "…" else msg.content,
                         color = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
                     )
                 }
+                if (generating) body() else SelectionContainer { body() }
             }
         }
     }
@@ -972,7 +977,7 @@ private fun BubbleCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(color = color, shape = RoundedCornerShape(24.dp), modifier = modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing))) {
+    Surface(color = color, shape = RoundedCornerShape(24.dp), modifier = modifier.fillMaxWidth()) { // 不对气泡高度做动画：流式输出每个字都会触发，会卡顿且看不到逐字打出
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             content()
         }
