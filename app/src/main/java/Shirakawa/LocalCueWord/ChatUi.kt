@@ -93,6 +93,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ContentCopy
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.surfaceColorAtElevation
@@ -247,13 +252,16 @@ object ChatSession {
         val c = chat(app)
         val uri = pendingImage
         val tool = tagTool
-        pendingImage = null
         Thread {
             var body = text
+            val shownText = text
             if (uri != null) {
+                // 识别时图片还要留在 pendingImage 里（工具从那里取图），识别完再清掉；
+                // 之前先清掉再识别，所以工具读到“还没有选择图片”
                 val tags = runCatching { tool?.run(emptyMap()) ?: "" }
                     .map { it.substringAfter("：\n", it) }
                     .getOrElse { "(" + (it.message ?: "failed") + ")" }
+                pendingImage = null
                 val head = text.ifBlank { tr("请整理这些标签", "Please tidy these tags") }
                 body = "$head\n\n${tr("图片识别出的标签", "Tags recognised from the image")}: $tags"
             }
@@ -271,7 +279,7 @@ object ChatSession {
                     null
                 }
             }
-            if (c.send(body, ctx) && failMsg != null) c.setNotice(failMsg)
+            if (c.send(body, ctx, displayText = shownText, imageUri = uri?.toString()) && failMsg != null) c.setNotice(failMsg)
         }.start()
     }
 
@@ -658,7 +666,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpe
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(32.dp)) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(14.dp)) {
             if (state.messages.isEmpty()) {
                 ChatEmptyState(mode = mode, onPick = { input = it })
             } else {
@@ -916,80 +924,147 @@ private fun ChatEmptyState(mode: String, onPick: (String) -> Unit) {
     }
 }
 
+/** 把模型输出拆成：思考过程 / 正文。支持 DeepSeek 式 reasoning（💭…分隔符）和 Qwen3 式 <think>…</think>。 */
+private data class SplitReply(val thinking: String?, val answer: String, val thinkingDone: Boolean)
+
+private fun splitReply(raw: String): SplitReply {
+    if (raw.startsWith("💭 ")) {
+        val rest = raw.removePrefix("💭 ")
+        val i = rest.indexOf(OpenAiCompatEngine.THINK_END)
+        return if (i < 0) SplitReply(rest.trim(), "", false)
+        else SplitReply(rest.substring(0, i).trim(), rest.substring(i + 1).trim(), true)
+    }
+    val open = raw.indexOf("<think>")
+    if (open >= 0) {
+        val before = raw.substring(0, open)
+        val after = raw.substring(open + 7)
+        val close = after.indexOf("</think>")
+        return if (close < 0) SplitReply(after.trim(), before.trim(), false)
+        else SplitReply(after.substring(0, close).trim(), (before + after.substring(close + 8)).trim(), true)
+    }
+    return SplitReply(null, raw, true)
+}
+
+@Composable
+private fun ChatImage(uriStr: String) {
+    val context = LocalContext.current
+    val bmp by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uriStr) {
+        value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val uri = android.net.Uri.parse(uriStr)
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    bmp?.let {
+        androidx.compose.foundation.Image(
+            bitmap = it, contentDescription = tr("发送的图片", "Sent image"),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.widthIn(max = 240.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(18.dp))
+        )
+    }
+}
+
+/** 可折叠的小卡片：标题一行，点开看详情（工具调用、思考都用它）。 */
+@Composable
+private fun FoldCard(
+    icon: ImageVector, title: String, running: Boolean = false,
+    container: Color, onContainer: Color,
+    startExpanded: Boolean = false, content: @Composable () -> Unit
+) {
+    var expanded by remember { mutableStateOf(startExpanded) }
+    val rot by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, label = "foldArrow")
+    Surface(color = container, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { expanded = !expanded }.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (running) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = onContainer)
+                else Icon(icon, null, tint = onContainer, modifier = Modifier.size(18.dp))
+                Text(title, style = MaterialTheme.typography.labelLarge, color = onContainer, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Filled.ExpandMore, null, tint = onContainer, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rot })
+            }
+            if (expanded) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) { content() }
+        }
+    }
+}
+
+@Composable
+private fun CopyButton(text: String) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var done by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(done) { if (done) { kotlinx.coroutines.delay(1500); done = false } }
+    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); done = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+        Icon(if (done) Icons.Filled.Check else Icons.Filled.ContentCopy, null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (done) tr("已复制", "Copied") else tr("复制", "Copy"), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
 @Composable
 private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
     val scheme = MaterialTheme.colorScheme
     when {
         msg.role == ChatRole.USER -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Surface(
-                color = scheme.primary,
-                shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-                modifier = Modifier.widthIn(max = 300.dp)
-            ) {
-                SelectionContainer {
-                    Text(msg.content, color = scheme.onPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.widthIn(max = 300.dp)) {
+                msg.imageUri?.let { ChatImage(it) }
+                val shown = msg.displayText ?: msg.content
+                if (shown.isNotBlank()) Surface(color = scheme.primary, shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)) {
+                    SelectionContainer {
+                        Text(shown, color = scheme.onPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
                 }
             }
         }
 
-        msg.kind == ChatKind.THOUGHT -> BubbleCard(scheme.surfaceVariant.copy(alpha = 0.5f)) {
-            Text("Thought", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
-            Text(
-                msg.content.ifBlank { "…" },
-                style = MaterialTheme.typography.bodySmall,
-                fontStyle = FontStyle.Italic,
-                color = scheme.onSurfaceVariant
-            )
+        msg.kind == ChatKind.THOUGHT -> FoldCard(Icons.Filled.Psychology, tr("思考", "Thinking"), running = generating && msg.content.isBlank(), container = scheme.surfaceVariant.copy(alpha = 0.6f), onContainer = scheme.onSurfaceVariant) {
+            Text(msg.content.ifBlank { "…" }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
 
-        msg.kind == ChatKind.ACTION -> BubbleCard(scheme.secondaryContainer) {
-            Text("Action", style = MaterialTheme.typography.labelSmall, color = scheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
-            Text(msg.title, fontWeight = FontWeight.Bold, color = scheme.onSecondaryContainer)
-            Text("Action Input", style = MaterialTheme.typography.labelSmall, color = scheme.onSecondaryContainer)
-            Text(
-                msg.content,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = scheme.onSecondaryContainer
-            )
+        msg.kind == ChatKind.ACTION -> FoldCard(Icons.Filled.Build, tr("调用工具", "Tool call") + " · " + msg.title, container = scheme.secondaryContainer, onContainer = scheme.onSecondaryContainer) {
+            Text(msg.content, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = scheme.onSecondaryContainer)
         }
 
-        msg.kind == ChatKind.OBSERVATION -> {
-            var expanded by remember(msg.id) { mutableStateOf(false) }
-            BubbleCard(
-                if (msg.isError) scheme.errorContainer else scheme.tertiaryContainer,
-                modifier = Modifier.clickable { expanded = !expanded }
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        tr("工具结果", "Tool result") + " · " + msg.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    msg.content,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = if (expanded) Int.MAX_VALUE else 5,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        msg.kind == ChatKind.OBSERVATION -> FoldCard(
+            Icons.Filled.Search, tr("工具结果", "Tool result") + " · " + msg.title,
+            container = if (msg.isError) scheme.errorContainer else scheme.tertiaryContainer,
+            onContainer = if (msg.isError) scheme.onErrorContainer else scheme.onTertiaryContainer
+        ) {
+            SelectionContainer { Text(msg.content, style = MaterialTheme.typography.bodySmall, color = if (msg.isError) scheme.onErrorContainer else scheme.onTertiaryContainer) }
         }
 
         else -> {
-            val isFinal = msg.kind == ChatKind.FINAL
-            BubbleCard(if (msg.isError) scheme.errorContainer else scheme.surfaceVariant) {
-                if (isFinal && !msg.isError) {
-                    Text("Final Answer", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.Bold)
+            val parts = remember(msg.content) { splitReply(msg.content) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                if (parts.thinking != null && !msg.isError) {
+                    FoldCard(
+                        Icons.Filled.Psychology,
+                        if (parts.thinkingDone) tr("思考过程", "Thought process") else tr("思考中…", "Thinking…"),
+                        running = generating && !parts.thinkingDone,
+                        container = scheme.surfaceVariant.copy(alpha = 0.6f), onContainer = scheme.onSurfaceVariant
+                    ) {
+                        Text(parts.thinking, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
                 }
-                val body: @Composable () -> Unit = {
-                    Text(
-                        text = if (msg.content.isEmpty() && generating) "…" else msg.content,
-                        color = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
-                    )
+                if (parts.answer.isNotEmpty() || msg.isError || (parts.thinking == null && generating)) {
+                    BubbleCard(if (msg.isError) scheme.errorContainer else scheme.surfaceVariant) {
+                        val body: @Composable () -> Unit = {
+                            Text(
+                                text = if (parts.answer.isEmpty() && generating) "…" else parts.answer,
+                                color = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
+                            )
+                        }
+                        if (generating) body() else SelectionContainer { body() }
+                    }
                 }
-                if (generating) body() else SelectionContainer { body() }
+                // 一键复制（只复制正文，不含思考过程）
+                if (!generating && !msg.isError && parts.answer.isNotBlank()) CopyButton(parts.answer)
             }
         }
     }
