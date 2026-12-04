@@ -169,12 +169,36 @@ object HfApi {
             !path.contains('\u0000') &&
             path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
+    /** 不是“文字对话”用途的类别（语音、视频、图像生成、嵌入、分类……），这些 GGUF 在对话里加载不了。 */
+    private val NON_CHAT_PIPELINES = setOf(
+        "automatic-speech-recognition", "text-to-speech", "text-to-audio", "audio-to-audio", "audio-classification",
+        "voice-activity-detection", "text-to-image", "image-to-image", "text-to-video", "image-to-video", "video-classification",
+        "video-text-to-text", "feature-extraction", "sentence-similarity", "fill-mask", "token-classification",
+        "text-classification", "zero-shot-classification", "image-classification", "object-detection", "image-segmentation",
+        "depth-estimation", "unconditional-image-generation", "text-ranking", "reinforcement-learning", "robotics"
+    )
+    private val NON_CHAT_NAME = Regex(
+        "(^|[-_/. ])(asr|whisper|tts|stt|wav2vec|speech|audio|voice|vocoder|embed(ding)?s?|rerank(er)?|bge|e5|clip|siglip|vae|" +
+            "flux|sdxl|stable-diffusion|diffusion|video|wan2|hunyuan-video|ltx|cogvideo|mmproj)($|[-_/. 0-9])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** 对话里能用的模型：过滤掉语音、视频、图像生成、嵌入等。 */
+    fun isChatCapable(id: String, pipelineTag: String?, tags: List<String>): Boolean {
+        if (pipelineTag != null && pipelineTag in NON_CHAT_PIPELINES) return false
+        if (tags.any { it in NON_CHAT_PIPELINES }) return false
+        if (NON_CHAT_NAME.containsMatchIn(id.substringAfter('/'))) return false
+        return true
+    }
+
     fun parseModels(json: String): List<HfModelSummary> {
         val arr = MiniJson.parse(json).asList() ?: throw IllegalArgumentException("搜索结果不是数组")
         return arr.mapNotNull { item ->
             val o = item.asObject() ?: return@mapNotNull null
             val id = (o["id"] ?: o["modelId"]).asString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             if (o["private"].asBoolean() == true) return@mapNotNull null
+            val tagList = o["tags"].asList()?.mapNotNull { it.asString() } ?: emptyList()
+            if (!isChatCapable(id, o["pipeline_tag"].asString(), tagList)) return@mapNotNull null
             HfModelSummary(
                 id = id,
                 author = o["author"].asString() ?: id.substringBefore('/', ""),

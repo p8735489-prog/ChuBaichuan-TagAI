@@ -10,6 +10,12 @@ data class LocalGguf(val file: File, val repoId: String) {
     val sizeBytes: Long get() = file.length()
     val quant: String? get() = HfGgufFile(file.name, sizeBytes).quant
 
+    /** 文件头里的架构（缓存）。语音 / 嵌入 / 视觉编码器等不是对话模型，会被过滤。 */
+    val arch: String? by lazy { GgufInfo.architecture(file) }
+    val isChat: Boolean get() = GgufInfo.isChatArch(arch)
+    /** 自带视觉（架构带视觉且旁边有 mmproj）。 */
+    val hasVision: Boolean get() = GgufInfo.hasVision(file, arch)
+
     /** 分片模型只有第 1 片能作为加载入口，其余分片由引擎按命名规则自动找到。 */
     val isLoadable: Boolean
         get() {

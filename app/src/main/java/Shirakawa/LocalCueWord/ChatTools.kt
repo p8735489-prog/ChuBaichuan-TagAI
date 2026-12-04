@@ -15,19 +15,52 @@ import android.os.SystemClock
  * 对话里的“反推图片”工具：直接用 app 里已选好的反推模型给用户选的图片打 tag。
  * 引擎在对话里单独持有，空闲 3 分钟后释放，不和局域网 API 服务抢资源（各自一份）。
  */
+/** 列出可用的反推（打 tag）模型和当前选中的那个。 */
+class ListTaggerModelsTool(private val app: Context) : AgentTool {
+    override val name = "list_tagger_models"
+    override val description = "列出手机上可用的反推模型（如 pix、wd1.4）。无参数，写 {}"
+    override fun run(args: Map<String, Any?>): String {
+        val selected = LanApiPrefs.prefs(app).getString("selected_ai_model_id", TaggerEngine.DEFAULT_MODEL_ID)
+        val all = TaggerEngine.scanModelConfigs(app)
+        if (all.isEmpty()) return "还没有可用的反推模型。"
+        return all.joinToString("\n") { (if (it.id == selected) "* " else "- ") + it.id } + "\n（* 为当前选中）"
+    }
+}
+
+/** 读取“记录”页里的识别历史，让 AI 能回答“我之前识别过什么”。 */
+class HistoryTool(private val app: Context) : AgentTool {
+    override val name = "get_history"
+    override val description = "读取识别历史。参数 {\"limit\": 5, \"query\": \"关键词\"}，都可省略"
+    override fun run(args: Map<String, Any?>): String {
+        val limit = ((args["limit"] as? Number)?.toInt() ?: 5).coerceIn(1, 20)
+        val q = (args["query"] as? String)?.trim().orEmpty()
+        val all = loadTagRecords(app, "history_tag_records")
+        val hit = (if (q.isEmpty()) all else all.filter { it.text.contains(q, true) }).take(limit)
+        if (hit.isEmpty()) return "没有找到识别历史。"
+        return hit.joinToString("\n\n") { "#${it.id}\n${it.text.take(600)}" }
+    }
+}
+
 class TagImageTool(
     private val app: Context,
     private val image: () -> Uri?
 ) : AgentTool {
     override val name = "tag_image"
-    override val description = "对用户在对话里选中的图片做反推，得到 tag。参数 {\"threshold\": 0.35} 可省略（0.05~0.95，越小 tag 越多）"
+    override val description = "对用户发来的图片做反推得到 tag。参数 {\"model\": \"模型名或 id（可用 list_tagger_models 查看）\", \"threshold\": 0.35}，都可省略；阈值 0.05~0.95，越小 tag 越多"
 
     override fun run(args: Map<String, Any?>): String {
         val uri = image() ?: return "还没有选择图片。请点输入框左边的图片按钮选一张图，再说“反推”。"
         val bitmap = decode(uri) ?: throw IllegalStateException("无法读取这张图片")
         val threshold = (args["threshold"] as? Number)?.toFloat()?.coerceIn(0.05f, 0.95f) ?: DEFAULT_THRESHOLD
         val prefs = LanApiPrefs.prefs(app)
-        val modelId = prefs.getString(KEY_SELECTED_MODEL, TaggerEngine.DEFAULT_MODEL_ID) ?: TaggerEngine.DEFAULT_MODEL_ID
+        val selectedId = prefs.getString(KEY_SELECTED_MODEL, TaggerEngine.DEFAULT_MODEL_ID) ?: TaggerEngine.DEFAULT_MODEL_ID
+        // AI 可以按名字指定反推模型（不区分大小写、可只写一部分，如 "pix"、"wd1.4"）
+        val wanted = (args["model"] as? String)?.trim().orEmpty()
+        val modelId = if (wanted.isEmpty()) selectedId else {
+            val all = TaggerEngine.scanModelConfigs(app)
+            (all.firstOrNull { it.id.equals(wanted, true) } ?: all.firstOrNull { it.id.contains(wanted, true) })?.id
+                ?: throw IllegalStateException("没有名为“$wanted”的反推模型。可用：" + all.joinToString("、") { it.id })
+        }
 
         val tags = synchronized(Holder.lock) {
             try {

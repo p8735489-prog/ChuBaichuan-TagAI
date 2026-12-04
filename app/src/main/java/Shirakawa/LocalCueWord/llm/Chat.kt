@@ -1,5 +1,6 @@
 package Shirakawa.LocalCueWord.llm
 
+import Shirakawa.LocalCueWord.llm.MiniJson.asObject
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -8,7 +9,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class ChatRole { SYSTEM, USER, ASSISTANT }
 
 /** 消息的展示类型：智能体模式下，思考/动作/工具结果会显示成卡片。 */
-enum class ChatKind { TEXT, THOUGHT, ACTION, OBSERVATION, FINAL }
+enum class ChatKind { TEXT, THOUGHT, ACTION, OBSERVATION, FINAL, TOOL }
+
+/** 对话里 AI 调用一次工具（搜索、反推、查历史…）的状态。 */
+enum class ToolState { RUNNING, DONE, ERROR }
+
+/** 一次工具调用请求：名字 + JSON 参数文本。 */
+data class ToolCall(val name: String, val argsJson: String = "{}")
 
 data class ChatMessage(
     val id: Long,
@@ -21,7 +28,13 @@ data class ChatMessage(
     /** 界面上显示的文字；为空则显示 content（发给模型的文字可能带有识别出的标签、搜索资料等，不必让用户看到）。 */
     val displayText: String? = null,
     /** 随消息发送的图片（content:// 或 file:// 的 URI 字符串），在气泡里显示缩略图。 */
-    val imageUri: String? = null
+    val imageUri: String? = null,
+    /** kind == TOOL 时：调用参数（JSON 文本）、状态、搜索类工具的结构化结果（点开查看）。content 存工具返回的文字。 */
+    val toolArgs: String = "",
+    val toolState: ToolState = ToolState.DONE,
+    val hits: List<SearchHit> = emptyList(),
+    /** true = 这张图要直接发给模型（模型自带视觉），而不是先用反推模型识别。 */
+    val attachImage: Boolean = false
 )
 
 data class GenerationParams(
@@ -105,10 +118,8 @@ class ChatController(
     private val maxAgentSteps: Int = 5,
     /** 返回 false 时即使有工具也走普通对话（真实小模型不适合 ReAct）。 */
     private val agentEnabled: () -> Boolean = { true },
-    /** 模型输出 [[search: 关键词]] 时调用，返回搜索结果文字（失败抛异常）。null = 不提供搜索工具。 */
-    private val searchTool: ((String) -> String)? = null,
-    /** 当前是否允许 AI 自己发起搜索。 */
-    private val searchAllowed: () -> Boolean = { false },
+    /** 当前允许 AI 调用的工具（每次发送时重新取，所以开关随时生效）。模型输出 [[tool: 名字 {参数}]] 即调用。 */
+    private val chatTools: () -> List<AgentTool> = { emptyList() },
     private val onChange: (ChatState) -> Unit
 ) {
     private val lock = Any()
@@ -162,7 +173,7 @@ class ChatController(
     }
 
     /** 发送一条用户消息并开始生成。正在生成或加载时返回 false。 */
-    fun send(text: String, context: String? = null, displayText: String? = null, imageUri: String? = null): Boolean {
+    fun send(text: String, context: String? = null, displayText: String? = null, imageUri: String? = null, preCalls: List<ToolCall> = emptyList(), attachImage: Boolean = false): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
         val engine = engineProvider()
@@ -171,7 +182,7 @@ class ChatController(
         val assistantId: Long
         synchronized(lock) {
             if (state.isGenerating || state.isLoadingModel) return false
-            val userMsg = ChatMessage(nextId++, ChatRole.USER, trimmed, displayText = displayText, imageUri = imageUri)
+            val userMsg = ChatMessage(nextId++, ChatRole.USER, trimmed, displayText = displayText, imageUri = imageUri, attachImage = attachImage)
             if (!engine.isAvailable || state.loadedModelName == null) {
                 val why = if (!engine.isAvailable) "还没有配置对话后端。请到【模型】页填写 API 地址（如局域网的 llama-server / Ollama）。"
                 else "请先到【模型】页配置对话后端。"
@@ -207,6 +218,13 @@ class ChatController(
             var curHistory = history
             var curId = assistantId
             var rounds = 0
+            // 先执行界面要求的预调用（比如用户发图后先用反推模型识别、用户明确说“搜一下”）：
+            // 每一次都是一张工具卡片 + 一对“AI 的调用 / 工具返回”消息，而不是拼进用户消息
+            for (call in preCalls) {
+                if (cancelFlag.get()) break
+                val (_, ex) = runToolCall(call)
+                curHistory = curHistory + ex
+            }
             while (true) {
                 val sb = StringBuilder()
                 var lastPublish = 0L
@@ -226,10 +244,9 @@ class ChatController(
                 }
                 val failure = result.exceptionOrNull()
                 val text = sb.toString()
-                // 模型自己判断需要联网时，输出 [[search: 关键词]]：先搜，再带着结果让它继续回答（最多一轮）
-                val query = if (failure == null && rounds < 1 && searchTool != null && searchAllowed() && !cancelFlag.get())
-                    SEARCH_MARK.find(text)?.groupValues?.get(1)?.trim() else null
-                if (query.isNullOrBlank()) {
+                // 模型自己决定调用工具：输出 [[tool: 名字 {参数}]]，应用执行后把结果作为“工具返回”交还给它，最多 3 轮
+                val call = if (failure == null && rounds < MAX_TOOL_ROUNDS && !cancelFlag.get()) parseToolCall(text) else null
+                if (call == null || chatTools().none { it.name == call.name }) {
                     if (failure != null && sb.isEmpty()) {
                         updateAssistant(curId, failure.message ?: "生成失败", isError = true, generating = false)
                     } else {
@@ -238,17 +255,49 @@ class ChatController(
                     break
                 }
                 removeMessage(curId)
-                addMessage(ChatKind.ACTION, query, title = "web_search")
-                val found = runCatching { searchTool!!.invoke(query) }
-                addMessage(ChatKind.OBSERVATION, found.getOrElse { "搜索失败：" + (it.message ?: "") }, title = "web_search", isError = found.isFailure)
+                val (_, ex) = runToolCall(call)
+                curHistory = curHistory + ex
                 curId = addMessage(ChatKind.TEXT, "")
-                curHistory = history +
-                    ChatMessage(0L, ChatRole.ASSISTANT, "[[search: $query]]") +
-                    ChatMessage(0L, ChatRole.USER, "[搜索结果]\n" + found.getOrElse { "（搜索失败，请凭已有知识回答，并说明没能联网）" } + "\n\n请根据以上结果回答我刚才的问题；与问题相关时标注来源编号。不要再输出 [[search: ...]]。")
                 rounds++
             }
         }
         return true
+    }
+
+    /** 执行一次工具调用：加一张“正在调用…”卡片，完成后更新成结果。返回 (卡片id, 要追加给模型的消息对)。 */
+    private fun runToolCall(call: ToolCall): Pair<Long, List<ChatMessage>> {
+        val tool = chatTools().firstOrNull { it.name == call.name }
+        val cardId = addToolCard(call)
+        val args: Map<String, Any?> = runCatching { MiniJson.parse(call.argsJson.ifBlank { "{}" }).asObject() }.getOrNull() ?: emptyMap()
+        val res = runCatching {
+            (tool ?: error("没有这个工具：${call.name}")).run(args)
+        }
+        val text = res.getOrElse { "工具调用失败：" + (it.message ?: it.javaClass.simpleName) }
+        val hits = (tool as? HitsProvider)?.lastHits.orEmpty()
+        updateToolCard(cardId, text, if (res.isSuccess) ToolState.DONE else ToolState.ERROR, hits)
+        return cardId to toolExchange(call, text)
+    }
+
+    private fun addToolCard(call: ToolCall): Long {
+        val id: Long
+        synchronized(lock) {
+            id = nextId++
+            state = state.copy(messages = state.messages + ChatMessage(
+                id, ChatRole.ASSISTANT, "", kind = ChatKind.TOOL, title = call.name,
+                toolArgs = call.argsJson, toolState = ToolState.RUNNING
+            ))
+        }
+        publish()
+        return id
+    }
+
+    private fun updateToolCard(id: Long, content: String, st: ToolState, hits: List<SearchHit>) {
+        synchronized(lock) {
+            state = state.copy(messages = state.messages.map {
+                if (it.id == id) it.copy(content = content, toolState = st, hits = hits, isError = st == ToolState.ERROR) else it
+            })
+        }
+        publish()
     }
 
     /** 停止当前生成，已经生成的内容会保留。 */
@@ -326,8 +375,16 @@ class ChatController(
 
     /** 系统提示 + 最近 maxHistory 条（不含出错的消息）。 */
     private fun buildHistory(all: List<ChatMessage>): List<ChatMessage> {
-        val recent = all.filter { !it.isError && (it.kind == ChatKind.TEXT || it.kind == ChatKind.FINAL) && it.content.isNotBlank() }.takeLast(maxHistory)
-        return listOf(ChatMessage(0L, ChatRole.SYSTEM, systemPrompt())) + recent
+        val expanded = all.flatMap { m ->
+            when {
+                m.kind == ChatKind.TOOL -> if (m.toolState == ToolState.RUNNING) emptyList() else toolExchange(ToolCall(m.title, m.toolArgs), m.content)
+                !m.isError && (m.kind == ChatKind.TEXT || m.kind == ChatKind.FINAL) && m.content.isNotBlank() -> listOf(m)
+                else -> emptyList()
+            }
+        }.takeLast(maxHistory)
+        // 只有最后一张“发给模型看”的图会重新发送，旧图不再重复上传
+        val lastImgId = all.lastOrNull { it.attachImage }?.id
+        return listOf(ChatMessage(0L, ChatRole.SYSTEM, systemPrompt())) + expanded.map { if (it.attachImage && it.id != lastImgId) it.copy(attachImage = false) else it }
     }
 
     private fun publish() {
@@ -336,7 +393,25 @@ class ChatController(
     }
 
     companion object {
+        private const val MAX_TOOL_ROUNDS = 3
+        private val TOOL_MARK = Regex("\\[\\[tool:\\s*([a-z_]+)\\s*(\\{.*?\\})?\\s*\\]\\]", RegexOption.DOT_MATCHES_ALL)
         private val SEARCH_MARK = Regex("\\[\\[search:\\s*(.+?)\\s*\\]\\]")
+
+        /** 从模型输出里找工具调用；兼容旧的 [[search: 关键词]] 写法。 */
+        fun parseToolCall(text: String): ToolCall? {
+            TOOL_MARK.find(text)?.let { return ToolCall(it.groupValues[1], it.groupValues[2].ifBlank { "{}" }) }
+            SEARCH_MARK.find(text)?.let { m ->
+                val q = m.groupValues[1].replace("\\", "\\\\").replace("\"", "\\\"")
+                return ToolCall("web_search", "{\"query\":\"$q\"}")
+            }
+            return null
+        }
+
+        /** 写进模型上下文的一对消息：AI 自己发起的调用，和对应的“工具返回”（不是用户说的话）。 */
+        fun toolExchange(call: ToolCall, result: String): List<ChatMessage> = listOf(
+            ChatMessage(0L, ChatRole.ASSISTANT, "[[tool: ${call.name} ${call.argsJson}]]"),
+            ChatMessage(0L, ChatRole.USER, "<tool_response name=\"${call.name}\">\n$result\n</tool_response>")
+        )
         const val DEFAULT_SYSTEM_PROMPT = "你是一个友好、自然的中文助手，像朋友一样聊天，回答简短清楚。不确定时直接说明。"
     }
 }

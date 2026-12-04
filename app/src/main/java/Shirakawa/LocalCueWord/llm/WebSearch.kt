@@ -160,3 +160,27 @@ object WebSearch {
         } finally { c.disconnect() }
     }
 }
+
+/** 能把最近一次结果以结构化形式交给界面（点开工具卡片查看每条来源）。 */
+interface HitsProvider { val lastHits: List<SearchHit> }
+
+/** 供 AI 调用的联网搜索工具。 */
+class WebSearchTool(
+    private val provider: () -> SearchProvider,
+    private val key: (SearchProvider) -> String,
+    private val count: () -> Int
+) : AgentTool, HitsProvider {
+    override val name = "web_search"
+    override val description = "联网搜索。参数 {\"query\": \"关键词\"}"
+    @Volatile override var lastHits: List<SearchHit> = emptyList()
+
+    override fun run(args: Map<String, Any?>): String {
+        val q = args["query"].asString()?.trim().orEmpty()
+        require(q.isNotEmpty()) { "缺少 query" }
+        val p = provider()
+        val hits = WebSearch.search(p, key(p), q, count())
+        lastHits = hits
+        if (hits.isEmpty()) return "没有搜到结果。"
+        return WebSearch.toContext(hits)
+    }
+}
