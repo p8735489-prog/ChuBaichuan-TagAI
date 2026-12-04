@@ -94,6 +94,11 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material.icons.filled.Psychology
+import Shirakawa.LocalCueWord.ml.TaggerEngine
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.History
+import androidx.compose.foundation.layout.navigationBarsPadding
+import Shirakawa.LocalCueWord.llm.MiniJson.asObject
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
 import kotlinx.coroutines.withContext
@@ -130,13 +135,28 @@ private fun wantsSearch(text: String): Boolean =
     Regex("(搜索|搜一下|搜搜|联网|上网查|查一下|查查|google|search)", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
 /** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
-private fun capabilityNote(c: Context): String {
-    // 只当背景信息，要求自然使用、不要提机制，避免模型变成“搜索工具”口吻
-    val web = if (LlmPrefs.searchMode(c) == "api")
-        "\n你可以联网搜索，但只在用户明确要求、或你确实不知道（需要最新信息）时才用：这时只输出一行 [[search: 关键词]] 然后停止，应用会把搜索结果交给你再继续回答。平时正常聊天，不要搜索。"
-    else ""
-    return "\n\n（背景：用户发图时消息里会附带识别出的标签，自然地使用即可。）$web"
+private fun capabilityNote(tools: List<AgentTool>): String {
+    if (tools.isEmpty()) return ""
+    return "\n\n[工具]\n你可以调用下面的工具来控制这个应用。需要时，只输出一行 [[tool: 名字 {JSON参数}]] 然后停止；应用执行后会用 <tool_response> 把结果交给你（那是你自己调用的结果，不是用户说的话），你再据此回答。平时正常聊天，只在用户要求或确实需要时才调用；识别图片时可以先 list_tagger_models 看有哪些模型，再用 tag_image 指定 model 和 threshold。\n" +
+        tools.joinToString("\n") { "- ${it.name}：${it.description}" }
 }
+
+/** 把图片读成 data URL（最长边 1280，JPEG 85），给支持视觉的 API 模型用。 */
+private fun imageToDataUrl(app: Context, uriStr: String): String? = runCatching {
+    val uri = android.net.Uri.parse(uriStr)
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    app.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2560) sample *= 2
+    val bmp = app.contentResolver.openInputStream(uri)?.use {
+        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: return@runCatching null
+    val scale = 1280f / maxOf(bmp.width, bmp.height)
+    val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+    val bos = java.io.ByteArrayOutputStream()
+    out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, bos)
+    "data:image/jpeg;base64," + android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
+}.getOrNull()
 
 // ───────────────────────── 设置项 ─────────────────────────
 
@@ -249,24 +269,19 @@ object ChatSession {
     fun chat(context: Context): ChatController {
         controller?.let { return it }
         val app = context.applicationContext
-        val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) }, { LlmPrefs.searchMode(app) == "official" })
+        val apiEngine = OpenAiCompatEngine({ LlmPrefs.baseUrl(app) }, { LlmPrefs.apiKey(app) }, { LlmPrefs.model(app) }, { LlmPrefs.searchMode(app) == "official" }, { imageToDataUrl(app, it) })
         val llama = llamaEngine(app)
         mode = LlmPrefs.mode(app)
-        tagTool = TagImageTool(app) { pendingImage }
+        tagTool = TagImageTool(app) { lastImage ?: pendingImage }
+        val webTool = WebSearchTool({ LlmPrefs.searchProvider(app) }, { LlmPrefs.searchKey(app, it) }, { LlmPrefs.searchCount(app) })
+        val extra = listOf(ListTaggerModelsTool(app), tagTool!!, HistoryTool(app))
+        val toolsNow = { buildList<AgentTool> { if (LlmPrefs.searchMode(app) == "api") add(webTool); addAll(extra) } }
         val c = ChatController(
             engineProvider = { if (mode == "api") apiEngine else llama },
-            // 真实的小模型不擅长严格的 ReAct 格式，本机 GGUF 走普通对话；轻量助手和 API 仍走智能体
-            // 对话只用来识别 / 扩写 tag，不做智能体（ReAct）
             agentEnabled = { false },
-            // 把本应用接入的能力告诉模型，它才知道自己“有”这些功能，不会说“我无法联网/看图”
-            systemPrompt = { PromptStore.activeText(app) + capabilityNote(app) },
-            searchAllowed = { LlmPrefs.searchMode(app) == "api" },
-            searchTool = { q ->
-                val p = LlmPrefs.searchProvider(app)
-                val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), q, LlmPrefs.searchCount(app))
-                if (hits.isEmpty()) error("没有搜到结果")
-                WebSearch.toContext(hits)
-            },
+            // 把应用的能力告诉模型：知道自己有哪些工具、怎么调用、结果会以 <tool_response> 返回
+            systemPrompt = { PromptStore.activeText(app) + capabilityNote(toolsNow()) },
+            chatTools = toolsNow,
             onChange = { state = it }
         )
         controller = c
@@ -274,47 +289,38 @@ object ChatSession {
         return c
     }
 
+    /** 最近一次发送的图片：AI 之后调用 tag_image 时用它。 */
+    @Volatile var lastImage: android.net.Uri? = null
+
     private var llama: LlamaCppEngine? = null
     private var tagTool: TagImageTool? = null
 
     /**
-     * 发送。选了图片时，先在后台用 ONNX 反推模型识别 tag，再把 tag 连同用户的话一起交给模型（整理 / 扩写）。
-     * 识别失败时把原因写进消息，不会卡住。
+     * 发送。imageMode：tagger = 先用反推模型识别（显示成“正在调用 xx 识别”卡片）；vision = 把图片直接发给自带视觉的模型。
+     * 用户明确说“搜一下”时，先执行一次搜索卡片；其余情况由 AI 自己决定要不要调用工具。
      */
-    fun sendWithImage(context: Context, text: String) {
+    fun sendWithImage(context: Context, text: String, imageMode: String = "tagger") {
         val app = context.applicationContext
         val c = chat(app)
         val uri = pendingImage
-        val tool = tagTool
-        Thread {
-            var body = text
-            val shownText = text
-            if (uri != null) {
-                // 识别时图片还要留在 pendingImage 里（工具从那里取图），识别完再清掉；
-                // 之前先清掉再识别，所以工具读到“还没有选择图片”
-                val tags = runCatching { tool?.run(emptyMap()) ?: "" }
-                    .map { it.substringAfter("：\n", it) }
-                    .getOrElse { "(" + (it.message ?: "failed") + ")" }
-                pendingImage = null
-                val head = text.ifBlank { tr("请整理这些标签", "Please tidy these tags") }
-                body = "$head\n\n${tr("图片识别出的标签", "Tags recognised from the image")}: $tags"
-            }
-            // 联网搜索：失败不影响正常对话，只在回复前加一条提示
-            var ctx: String? = null
-            var failMsg: String? = null
-            if (LlmPrefs.searchMode(app) == "api" && wantsSearch(text)) {
-                val p = LlmPrefs.searchProvider(app)
-                ctx = runCatching {
-                    val hits = WebSearch.search(p, LlmPrefs.searchKey(app, p), text, LlmPrefs.searchCount(app))
-                    if (hits.isEmpty()) null
-                    else tr("（参考资料，与问题相关时再用，并标注编号）\n", "(Reference material; use it only if relevant and cite the numbers)\n") + WebSearch.toContext(hits)
-                }.getOrElse {
-                    failMsg = tr("联网搜索失败：", "Web search failed: ") + (it.message ?: "")
-                    null
-                }
-            }
-            if (c.send(body, ctx, displayText = shownText, imageUri = uri?.toString()) && failMsg != null) c.setNotice(failMsg)
-        }.start()
+        if (uri != null) { lastImage = uri; pendingImage = null }
+        val calls = mutableListOf<ToolCall>()
+        if (uri != null && imageMode == "tagger") calls += ToolCall("tag_image", "{}")
+        if (LlmPrefs.searchMode(app) == "api" && wantsSearch(text)) {
+            calls += ToolCall("web_search", "{\"query\":${org.json.JSONObject.quote(text)}}")
+        }
+        val body = text.ifBlank {
+            if (uri == null) text else if (imageMode == "vision") tr("请看这张图", "Please look at this image") else tr("请整理这些标签", "Please tidy these tags")
+        }
+        c.send(body, null, displayText = text, imageUri = uri?.toString(), preCalls = calls, attachImage = uri != null && imageMode == "vision")
+    }
+
+    /** API 模型名是否看起来自带视觉能力（识别不到就当没有，不打扰用户）。 */
+    fun apiHasVision(app: Context): Boolean {
+        if (LlmPrefs.mode(app) != "api") return false
+        val m = LlmPrefs.model(app).lowercase()
+        return listOf("vl", "vision", "4o", "gpt-4.1", "gpt-5", "claude", "gemini", "llava", "pixtral", "minicpm-v", "internvl", "glm-4v", "omni", "qvq", "grok-4", "grok-2-vision", "llama-4", "gemma-3", "gemma3")
+            .any { m.contains(it) }
     }
 
     @Synchronized
@@ -777,6 +783,21 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpe
         val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         val inputMaxHeight = ((screenHeight - imeBottom) * 0.28f).coerceIn(48.dp, 168.dp)
+        var askImageFor by remember { mutableStateOf<String?>(null) }
+        askImageFor?.let { sendText ->
+            // 像 Claude 小窗那样：每次发图都问一下用哪种方式识别
+            val taggerName = TaggerEngine.scanModelConfigs(context).firstOrNull {
+                it.id == (Shirakawa.LocalCueWord.lan.LanApiPrefs.prefs(context).getString("selected_ai_model_id", TaggerEngine.DEFAULT_MODEL_ID))
+            }?.id ?: tr("反推模型", "tagger")
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { askImageFor = null },
+                shape = RoundedCornerShape(28.dp),
+                title = { Text(tr("这张图怎么识别？", "How should this image be read?")) },
+                text = { Text(tr("当前模型自带视觉，可以直接看图；也可以用普通的反推模型输出 tag：", "The current model has vision and can look at it directly, or a tagger can output tags: ") + taggerName) },
+                confirmButton = { TextButton(onClick = { askImageFor = null; ChatSession.sendWithImage(context, sendText, "vision"); input = "" }) { Text(tr("模型自带视觉", "Model vision")) } },
+                dismissButton = { TextButton(onClick = { askImageFor = null; ChatSession.sendWithImage(context, sendText, "tagger"); input = "" }) { Text(tr("反推模型 · ", "Tagger · ") + taggerName) } }
+            )
+        }
         val canSend = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
@@ -842,7 +863,9 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpe
                         controller.stop()
                     } else {
                         val hasImage = ChatSession.pendingImage != null
-                        if (hasImage || input.isNotBlank()) {
+                        if (hasImage && ChatSession.apiHasVision(context)) {
+                            askImageFor = input
+                        } else if (hasImage || input.isNotBlank()) {
                             ChatSession.sendWithImage(context, input)
                             input = ""
                         }
@@ -1029,6 +1052,92 @@ private fun FoldCard(
     }
 }
 
+private fun toolArgOf(json: String, key: String): String? =
+    runCatching { MiniJson.parse(json).asObject()?.get(key)?.let { if (it is Number) it.toString() else it as? String } }.getOrNull()?.takeIf { it.isNotBlank() }
+
+/** 工具卡片的标题：正在调用…→已完成（和“思考”卡片同一风格）。 */
+private fun toolTitle(m: ChatMessage): String {
+    val running = m.toolState == ToolState.RUNNING
+    val failed = m.toolState == ToolState.ERROR
+    return when (m.title) {
+        "web_search" -> when {
+            running -> tr("正在调用搜索工具：", "Searching the web: ") + (toolArgOf(m.toolArgs, "query") ?: "")
+            failed -> tr("搜索失败", "Search failed")
+            else -> tr("已搜索 ", "Searched ") + m.hits.size + tr(" 条内容", " results")
+        }
+        "tag_image" -> {
+            val model = toolArgOf(m.toolArgs, "model") ?: tr("当前反推模型", "current tagger")
+            val th = toolArgOf(m.toolArgs, "threshold")?.let { " $it" } ?: ""
+            when {
+                running -> tr("正在调用 ", "Recognizing with ") + model + th + tr(" 识别", "")
+                failed -> tr("识别失败", "Recognition failed")
+                else -> tr("已用 ", "Recognized with ") + model + th + tr(" 识别", "")
+            }
+        }
+        "list_tagger_models" -> if (running) tr("正在查看反推模型列表", "Checking tagger models") else tr("已查看反推模型列表", "Checked tagger models")
+        "get_history" -> if (running) tr("正在查看识别历史", "Reading recognition history") else tr("已读取识别历史", "Read recognition history")
+        else -> (if (running) tr("正在调用 ", "Calling ") else tr("已调用 ", "Called ")) + m.title
+    }
+}
+
+@Composable
+private fun ToolCard(msg: ChatMessage) {
+    val scheme = MaterialTheme.colorScheme
+    val running = msg.toolState == ToolState.RUNNING
+    val failed = msg.toolState == ToolState.ERROR
+    var sheet by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    val container = if (failed) scheme.errorContainer else scheme.secondaryContainer
+    val onC = if (failed) scheme.onErrorContainer else scheme.onSecondaryContainer
+    val icon = when (msg.title) { "web_search" -> Icons.Filled.Search; "tag_image" -> Icons.Filled.AutoAwesome; "get_history" -> Icons.Filled.History; else -> Icons.Filled.Build }
+    val opensSheet = msg.title == "web_search" && msg.hits.isNotEmpty()
+    Surface(color = container, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .clickable(enabled = !running) { if (opensSheet) sheet = true else expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (running) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = onC)
+                else Icon(icon, null, tint = onC, modifier = Modifier.size(18.dp))
+                Text(toolTitle(msg), style = MaterialTheme.typography.labelLarge, color = onC, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!running) Icon(if (opensSheet) Icons.Filled.ChevronRight else Icons.Filled.ExpandMore, null, tint = onC, modifier = Modifier.size(20.dp))
+            }
+            if (expanded && !running) SelectionContainer {
+                Text(msg.content, style = MaterialTheme.typography.bodySmall, color = onC, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+            }
+        }
+    }
+    if (sheet) SearchResultsSheet(toolArgOf(msg.toolArgs, "query").orEmpty(), msg.hits) { sheet = false }
+}
+
+/** 点“已搜索 N 条内容”弹出的来源列表（和 PocketPal 一样：标题、链接、摘要，点一下用浏览器打开）。 */
+@Composable
+private fun SearchResultsSheet(query: String, hits: List<SearchHit>, onDismiss: () -> Unit) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                Text(tr("搜索结果", "Search results"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                if (query.isNotBlank()) Text(tr("已搜索：", "Searched: ") + query, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+            }
+            items(hits.size) { i ->
+                val h = hits[i]
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { runCatching { uriHandler.openUri(h.url) } }.padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text("${i + 1}. ${h.title.ifBlank { h.url }}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(h.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (h.snippet.isNotBlank()) Text(h.snippet, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            item { Spacer(Modifier.height(24.dp).navigationBarsPadding()) }
+        }
+    }
+}
+
 @Composable
 private fun CopyButton(text: String) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -1056,6 +1165,8 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
                 }
             }
         }
+
+        msg.kind == ChatKind.TOOL -> ToolCard(msg)
 
         msg.kind == ChatKind.THOUGHT -> FoldCard(Icons.Filled.Psychology, tr("思考", "Thinking"), running = generating && msg.content.isBlank(), container = scheme.surfaceVariant.copy(alpha = 0.6f), onContainer = scheme.onSurfaceVariant) {
             Text(msg.content.ifBlank { "…" }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -1523,7 +1634,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
     val context = LocalContext.current
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tab by remember { mutableStateOf(if (ChatSession.mode == "api") "api" else "local") }
-    val locals = remember { ChatSession.hub(context).library.list().sortedBy { it.name.lowercase() } }
+    val locals = remember { ChatSession.hub(context).library.list().filter { it.isLoadable && it.isChat }.sortedBy { it.name.lowercase() } }
     var apiModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var apiError by remember { mutableStateOf<String?>(null) }
     var apiLoading by remember { mutableStateOf(false) }
@@ -1565,7 +1676,7 @@ private fun ModelSwitcherSheet(onDismiss: () -> Unit, onOpenModels: () -> Unit) 
                         items(locals, key = { it.file.absolutePath }) { m ->
                             SwitcherRow(
                                 title = m.name.removeSuffix(".gguf"),
-                                subtitle = listOfNotNull(m.quant, GgufDownloader.formatBytes(m.sizeBytes), m.repoId.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                subtitle = listOfNotNull(m.quant, GgufDownloader.formatBytes(m.sizeBytes), m.repoId.takeIf { it.isNotBlank() }, if (m.hasVision) tr("👁 自带视觉", "👁 vision") else null).joinToString(" · "),
                                 selected = ChatSession.mode == "gguf" && LlmPrefs.activeGguf(context) == m.file.absolutePath,
                                 onClick = { ChatSession.selectGguf(context, m.file); onDismiss() }
                             )

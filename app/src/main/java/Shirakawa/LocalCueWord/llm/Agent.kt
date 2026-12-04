@@ -24,7 +24,9 @@ class OpenAiCompatEngine(
     private val apiKey: () -> String,
     private val model: () -> String,
     /** 为 true 时请求里带上厂商的官方搜索参数（由界面按“官方搜索”开关与是否支持决定）。 */
-    private val officialSearch: () -> Boolean = { false }
+    private val officialSearch: () -> Boolean = { false },
+    /** 把图片 URI 读成 data:image/jpeg;base64,… ；用于“模型自带视觉”。读不到返回 null。 */
+    private val imageData: (String) -> String? = { null }
 ) : LlmEngine {
     override val name: String get() = "OpenAI 兼容接口"
     override val isAvailable: Boolean get() = baseUrl().isNotBlank()
@@ -146,8 +148,15 @@ class OpenAiCompatEngine(
             ChatRole.ASSISTANT -> "assistant"
         }
 
-        fun buildBodyFor(modelName: String, messages: List<ChatMessage>, params: GenerationParams): String {
-            val msgs = messages.joinToString(",") { """{"role":"${roleName(it.role)}","content":${jsonString(it.content)}}""" }
+        fun buildBodyFor(modelName: String, messages: List<ChatMessage>, params: GenerationParams, imageData: (String) -> String? = { null }): String {
+            val msgs = messages.joinToString(",") { m ->
+                // 用户选了“模型自带视觉”：把图片作为 image_url 一并发给（支持视觉的）模型
+                val img = if (m.attachImage && m.imageUri != null) imageData(m.imageUri) else null
+                val content = if (img != null)
+                    "[{\"type\":\"text\",\"text\":${jsonString(m.content)}},{\"type\":\"image_url\",\"image_url\":{\"url\":${jsonString(img)}}}]"
+                else jsonString(m.content)
+                """{"role":"${roleName(m.role)}","content":$content}"""
+            }
             val sb = StringBuilder("{")
             if (modelName.isNotBlank()) sb.append("\"model\":").append(jsonString(modelName)).append(',')
             sb.append("\"messages\":[").append(msgs).append("],")
@@ -194,9 +203,9 @@ class OpenAiCompatEngine(
     }
 
     private fun buildBody(messages: List<ChatMessage>, params: GenerationParams): String {
-        if (!officialSearch()) return buildBodyFor(model(), messages, params)
+        if (!officialSearch()) return buildBodyFor(model(), messages, params, imageData)
         val base = baseUrl()
-        val body = buildBodyFor(OfficialSearch.effectiveModel(base, model()), messages, params)
+        val body = buildBodyFor(OfficialSearch.effectiveModel(base, model()), messages, params, imageData)
         val extra = OfficialSearch.extraBody(base, model()) ?: return body
         return body.dropLast(1) + "," + extra + "}"
     }
