@@ -188,6 +188,14 @@ object LlmPrefs {
     /** 推理线程：用大约 3/4 的核心，留一些给界面。 */
     fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
+    // ── 对话上下文（用户可调）──
+    /** 本地模型的上下文窗口（token）。越大能记得越多，但更占内存；改动在下次加载模型时生效。 */
+    fun contextSize(c: Context): Int = sp(c).getInt("ctx_size", 4096).coerceIn(1024, 32768)
+    fun setContextSize(c: Context, v: Int) = sp(c).edit().putInt("ctx_size", v).apply()
+    /** 每次发给模型的最近消息条数（API 和本地都生效）。 */
+    fun historyLimit(c: Context): Int = sp(c).getInt("history_limit", 24).coerceIn(2, 200)
+    fun setHistoryLimit(c: Context, v: Int) = sp(c).edit().putInt("history_limit", v).apply()
+
     // ── 联网搜索 ──
     fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
     fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
@@ -278,6 +286,7 @@ object ChatSession {
         val toolsNow = { buildList<AgentTool> { if (LlmPrefs.searchMode(app) == "api") add(webTool); addAll(extra) } }
         val c = ChatController(
             engineProvider = { if (mode == "api") apiEngine else llama },
+            maxHistory = { LlmPrefs.historyLimit(app) },
             agentEnabled = { false },
             // 把应用的能力告诉模型：知道自己有哪些工具、怎么调用、结果会以 <tool_response> 返回
             systemPrompt = { PromptStore.activeText(app) + capabilityNote(toolsNow()) },
@@ -325,7 +334,7 @@ object ChatSession {
 
     @Synchronized
     fun llamaEngine(app: Context): LlamaCppEngine =
-        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
+        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }, contextSize = { LlmPrefs.contextSize(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
 
     private fun applyReady(c: ChatController, app: Context) {
         if (mode == "gguf") {
@@ -643,7 +652,7 @@ private fun <T> Segmented(
 // ───────────────────────── 对话页 ─────────────────────────
 
 @Composable
-fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpenSettings: () -> Unit = {}) {
+fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compose.ui.unit.Dp = 0.dp, onOpenModels: () -> Unit, onOpenSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val controller = remember { ChatSession.chat(context) }
     val state = ChatSession.state
@@ -663,7 +672,33 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpe
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().imePadding()) {
+    // 输入法留白：自己按“输入法顶部 - 底栏高度”算，输入法升高、降低、切换面板（表情/剪贴板/图片）都会跟着变，
+    // 不会出现输入法收起后输入框还悬在半空；切回应用、窗口重新获得焦点时强制刷新一次 insets（部分输入法这时不派发收起事件）
+    val view = androidx.compose.ui.platform.LocalView.current
+    val dens = LocalDensity.current
+    var insetTick by remember { mutableStateOf(0) }
+    DisposableEffect(view) {
+        val l = android.view.ViewTreeObserver.OnWindowFocusChangeListener {
+            androidx.core.view.ViewCompat.requestApplyInsets(view); insetTick++
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(l)
+        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(l) }
+    }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { androidx.core.view.ViewCompat.requestApplyInsets(view); insetTick++ }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val imePx = WindowInsets.ime.getBottom(dens)
+    val imeShown = remember(insetTick, imePx) {
+        androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) ?: (imePx > 0)
+    }
+    val imeExtra = if (!imeShown) 0.dp else (with(dens) { imePx.toDp() } - bottomBarHeight).coerceAtLeast(0.dp)
+
+    Column(modifier = modifier.fillMaxSize().padding(bottom = imeExtra)) {
         // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
         var showSwitcher by remember { mutableStateOf(false) }
         if (showSwitcher) {
@@ -763,13 +798,15 @@ fun ChatTabScreen(modifier: Modifier = Modifier, onOpenModels: () -> Unit, onOpe
             }
         }
 
-        if (ChatSession.pendingImage != null) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                AssistChip(
+        ChatSession.pendingImage?.let { pending ->
+            // 待发送的图片：缩略图 + 右上角关闭，一直显示在输入栏上方
+            Box(Modifier.padding(bottom = 6.dp).size(72.dp)) {
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))) { ChatImage(pending.toString()) }
+                IconButton(
                     onClick = { ChatSession.pendingImage = null },
-                    label = { Text(tr("已选图片，点击移除", "Image attached · tap to remove")) },
-                    trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
+                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), CircleShape)
+                ) { Icon(Icons.Filled.Close, contentDescription = tr("移除图片", "Remove image"), modifier = Modifier.size(14.dp)) }
             }
         }
 
@@ -1260,6 +1297,7 @@ fun GgufHubSection() {
         if (hub.selectedRepo != null) RepoDetailCard(hub) else SearchCard(hub)
         GroupHeader(tr("运行设置", "Runtime"))
         DeviceCard()
+        ContextCard()
         ThreadsCard()
         GroupHeader(tr("接口与联网", "API & web"))
         BackendCard()
@@ -1358,6 +1396,31 @@ private fun BackendCard() {
             ),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ContextCard() {
+    val context = LocalContext.current
+    var ctx by remember { mutableStateOf(LlmPrefs.contextSize(context)) }
+    var hist by remember { mutableStateOf(LlmPrefs.historyLimit(context)) }
+    SectionCard(tr("对话上下文", "Chat context"), Icons.Filled.History) {
+        Text(tr("记住最近几条消息", "Messages remembered"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Segmented(
+            options = listOf(6, 12, 24, 48, 100).map { it to it.toString() },
+            selected = hist,
+            onSelect = { hist = it; LlmPrefs.setHistoryLimit(context, it) }
+        )
+        Text(tr("本地模型上下文长度（token）", "Local model context length (tokens)"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Segmented(
+            options = listOf(2048, 4096, 8192, 16384).map { it to (if (it >= 1024) "${it / 1024}K" else "$it") },
+            selected = ctx,
+            onSelect = { ctx = it; LlmPrefs.setContextSize(context, it) }
+        )
+        Text(
+            tr("上下文越长，模型能记得越多，但更占内存、也更慢；改动在下次加载本地模型时生效。聊天里的记录超过上限，最早的会先被忘掉。", "A longer context remembers more but uses more memory and is slower; changes apply the next time a local model loads. When the chat exceeds the limit, the oldest messages are dropped first."),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

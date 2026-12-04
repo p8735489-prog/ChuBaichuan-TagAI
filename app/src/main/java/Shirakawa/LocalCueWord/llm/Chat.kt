@@ -110,7 +110,8 @@ class ChatController(
     private val engineProvider: () -> LlmEngine = { LlmEngineHolder.engine },
     /** 每次发送时读取，用户在界面里切换提示词后立即生效。 */
     private val systemPrompt: () -> String = { DEFAULT_SYSTEM_PROMPT },
-    private val maxHistory: Int = 24,
+    /** 记住最近多少条消息（用户可在【模型】页调整）。 */
+    private val maxHistory: () -> Int = { 24 },
     private val params: GenerationParams = GenerationParams(),
     private val publishIntervalMs: Long = 50L,
     /** 非空时进入智能体模式：模型按 ReAct 格式调用这些只读工具。 */
@@ -381,7 +382,7 @@ class ChatController(
                 !m.isError && (m.kind == ChatKind.TEXT || m.kind == ChatKind.FINAL) && m.content.isNotBlank() -> listOf(m)
                 else -> emptyList()
             }
-        }.takeLast(maxHistory)
+        }.takeLast(maxHistory())
         // 只有最后一张“发给模型看”的图会重新发送，旧图不再重复上传
         val lastImgId = all.lastOrNull { it.attachImage }?.id
         return listOf(ChatMessage(0L, ChatRole.SYSTEM, systemPrompt())) + expanded.map { if (it.attachImage && it.id != lastImgId) it.copy(attachImage = false) else it }

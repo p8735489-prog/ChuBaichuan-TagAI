@@ -3218,6 +3218,7 @@ fun TaggerScreen(
                     .padding(horizontal = 20.dp)
             ) {
                 ChatTabScreen(
+                    bottomBarHeight = padding.calculateBottomPadding(),
                     onOpenSettings = { selectedMainTab = 3 },
                     onOpenModels = {
                         ChatSession.modelSection = 1

@@ -2,6 +2,11 @@ package Shirakawa.LocalCueWord.llm
 
 // 由英文原文索引的译文：[繁体中文, 日语, 韩语, 俄语]。简体中文和英文直接写在调用处。
 internal val I18N_TABLE: Map<String, Array<String>> = mapOf(
+    "Chat context" to arrayOf("對話上下文", "会話のコンテキスト", "대화 컨텍스트", "Контекст чата"),
+    "Messages remembered" to arrayOf("記住最近幾條訊息", "記憶するメッセージ数", "기억할 최근 메시지 수", "Сколько сообщений помнить"),
+    "Local model context length (tokens)" to arrayOf("本機模型上下文長度（token）", "ローカルモデルのコンテキスト長（トークン）", "로컬 모델 컨텍스트 길이(토큰)", "Длина контекста локальной модели (токены)"),
+    "A longer context remembers more but uses more memory and is slower; changes apply the next time a local model loads. When the chat exceeds the limit, the oldest messages are dropped first." to arrayOf("上下文越長，模型能記得越多，但更佔記憶體、也更慢；改動在下次載入本機模型時生效。聊天記錄超過上限時，最早的會先被忘掉。", "コンテキストが長いほど多くを記憶できますが、メモリを多く使い遅くなります。変更は次回ローカルモデルを読み込むときに反映されます。上限を超えると古いメッセージから忘れられます。", "컨텍스트가 길수록 더 많이 기억하지만 메모리를 더 쓰고 느려집니다. 변경은 다음에 로컬 모델을 불러올 때 적용됩니다. 한도를 넘으면 가장 오래된 메시지부터 잊습니다.", "Чем длиннее контекст, тем больше помнит модель, но больше памяти и медленнее; изменения применяются при следующей загрузке локальной модели. При превышении лимита самые старые сообщения забываются первыми."),
+    "Remove image" to arrayOf("移除圖片", "画像を削除", "이미지 제거", "Убрать изображение"),
     "Please look at this image" to arrayOf("請看這張圖", "この画像を見てください", "이 이미지를 봐 주세요", "Посмотрите на это изображение"),
     "tagger" to arrayOf("反推模型", "タグ推定モデル", "태그 추정 모델", "модель тегов"),
     "How should this image be read?" to arrayOf("這張圖怎麼識別？", "この画像をどう認識しますか？", "이 이미지를 어떻게 인식할까요?", "Как распознать это изображение?"),
