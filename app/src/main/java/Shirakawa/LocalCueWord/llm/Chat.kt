@@ -34,7 +34,9 @@ data class ChatMessage(
     val toolState: ToolState = ToolState.DONE,
     val hits: List<SearchHit> = emptyList(),
     /** true = 这张图要直接发给模型（模型自带视觉），而不是先用反推模型识别。 */
-    val attachImage: Boolean = false
+    val attachImage: Boolean = false,
+    /** 助手回复的生成统计（首字耗时、速度），显示在回复下方。 */
+    val stats: String = ""
 )
 
 data class GenerationParams(
@@ -229,12 +231,15 @@ class ChatController(
             while (true) {
                 val sb = StringBuilder()
                 var lastPublish = 0L
+                val t0 = System.currentTimeMillis()
+                var tFirst = 0L
                 val result = runCatching {
                     engine.generate(
                         curHistory, params,
                         onToken = { token ->
                             sb.append(token)
                             val now = System.currentTimeMillis()
+                            if (tFirst == 0L) tFirst = now
                             if (now - lastPublish >= publishIntervalMs) {
                                 lastPublish = now
                                 updateAssistant(curId, sb.toString(), isError = false, generating = true)
@@ -252,6 +257,8 @@ class ChatController(
                         updateAssistant(curId, failure.message ?: "生成失败", isError = true, generating = false)
                     } else {
                         updateAssistant(curId, text, isError = false, generating = false)
+                        val end = System.currentTimeMillis()
+                        if (text.isNotBlank() && tFirst > 0L) setStats(curId, formatStats(tFirst - t0, end - tFirst, text.length))
                     }
                     break
                 }
@@ -301,8 +308,36 @@ class ChatController(
         publish()
     }
 
+    private fun setStats(id: Long, stats: String) {
+        synchronized(lock) { state = state.copy(messages = state.messages.map { if (it.id == id) it.copy(stats = stats) else it }) }
+        publish()
+    }
+
+    /** 删掉某条消息以及它之后的所有消息（重新生成 / 编辑后重发用）；生成中不允许。 */
+    fun removeFrom(id: Long): Boolean {
+        synchronized(lock) {
+            if (state.isGenerating) return false
+            val i = state.messages.indexOfFirst { it.id == id }
+            if (i < 0) return false
+            state = state.copy(messages = state.messages.take(i), notice = null)
+        }
+        publish()
+        return true
+    }
+
     /** 停止当前生成，已经生成的内容会保留。 */
     fun stop() = cancelFlag.set(true)
+
+    /** 载入一段已保存的对话（替换当前消息）；生成中不允许。 */
+    fun loadMessages(list: List<ChatMessage>): Boolean {
+        synchronized(lock) {
+            if (state.isGenerating) return false
+            state = state.copy(messages = list, notice = null)
+            nextId = (list.maxOfOrNull { it.id } ?: 0L) + 1
+        }
+        publish()
+        return true
+    }
 
     fun clear() {
         synchronized(lock) {
@@ -394,6 +429,13 @@ class ChatController(
     }
 
     companion object {
+        /** 首字耗时 + 生成速度。字数是粗略估计，不同模型的 token 数不同。 */
+        fun formatStats(firstMs: Long, genMs: Long, chars: Int): String {
+            val first = String.format(java.util.Locale.US, "%.1fs", firstMs / 1000.0)
+            val speed = if (genMs > 300) String.format(java.util.Locale.US, "%.1f", chars * 1000.0 / genMs) else "-"
+            return "$first|$speed"
+        }
+
         private const val MAX_TOOL_ROUNDS = 3
         private val TOOL_MARK = Regex("\\[\\[tool:\\s*([a-z_]+)\\s*(\\{.*?\\})?\\s*\\]\\]", RegexOption.DOT_MATCHES_ALL)
         private val SEARCH_MARK = Regex("\\[\\[search:\\s*(.+?)\\s*\\]\\]")

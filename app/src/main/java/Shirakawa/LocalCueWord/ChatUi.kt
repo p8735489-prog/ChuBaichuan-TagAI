@@ -103,6 +103,12 @@ import Shirakawa.LocalCueWord.llm.MiniJson.asObject
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
@@ -267,6 +273,41 @@ object ChatSession {
     /** 对话里选中的待反推图片。 */
     var pendingImage by mutableStateOf<android.net.Uri?>(null)
 
+    /** 当前对话的存档 id；清空/新对话时换新。 */
+    var currentId by mutableStateOf(ChatStore.newId())
+    private var lastSaved = 0
+
+    private fun autosave(app: Context, st: ChatState) {
+        if (st.isGenerating || st.messages.isEmpty()) return
+        val sig = st.messages.size * 31 + (st.messages.lastOrNull()?.content?.length ?: 0)
+        if (sig == lastSaved) return
+        lastSaved = sig
+        val id = currentId
+        Thread { ChatStore.save(app, id, st.messages) }.start()
+    }
+
+    fun newChat(c: ChatController) { if (!state.isGenerating) { c.clear(); currentId = ChatStore.newId(); lastSaved = 0; lastImage = null } }
+
+    /** 取出某条用户消息，删掉它和之后的内容；返回它，供“编辑后重发”放回输入框或“重新生成”直接再发。 */
+    fun rewind(c: ChatController, userMsgId: Long): ChatMessage? {
+        if (state.isGenerating) return null
+        val m = state.messages.firstOrNull { it.id == userMsgId && it.role == ChatRole.USER } ?: return null
+        return if (c.removeFrom(userMsgId)) m else null
+    }
+
+    /** 重新生成：回到最后一条用户消息再发一次（content 里已含当时的识别结果等，不会再重复调用）。 */
+    fun regenerate(c: ChatController) {
+        val last = state.messages.lastOrNull { it.role == ChatRole.USER } ?: return
+        val m = rewind(c, last.id) ?: return
+        c.send(m.content, null, m.displayText, m.imageUri, emptyList(), m.attachImage)
+    }
+
+    fun openChat(app: Context, c: ChatController, id: String) {
+        if (state.isGenerating) return
+        val msgs = ChatStore.load(app, id)
+        if (c.loadMessages(msgs)) { currentId = id; lastSaved = 0; lastImage = null }
+    }
+
     private var controller: ChatController? = null
     private var hubController: GgufHub? = null
 
@@ -292,7 +333,7 @@ object ChatSession {
             // 把应用的能力告诉模型：知道自己有哪些工具、怎么调用、结果会以 <tool_response> 返回
             systemPrompt = { PromptStore.activeText(app) + capabilityNote(toolsNow()) },
             chatTools = toolsNow,
-            onChange = { state = it }
+            onChange = { state = it; autosave(app, it) }
         )
         controller = c
         applyReady(c, app)
@@ -702,6 +743,14 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
     Column(modifier = modifier.fillMaxSize().padding(bottom = imeExtra)) {
         // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
         var showSwitcher by remember { mutableStateOf(false) }
+        var showHistory by remember { mutableStateOf(false) }
+        if (showHistory) {
+            ChatHistorySheet(
+                onDismiss = { showHistory = false },
+                onOpen = { id -> ChatSession.openChat(context, controller, id); showHistory = false },
+                onNew = { ChatSession.newChat(controller); showHistory = false }
+            )
+        }
         if (showSwitcher) {
             ModelSwitcherSheet(
                 onDismiss = { showSwitcher = false },
@@ -734,8 +783,13 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                 )
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { controller.clear() }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
-                Icon(Icons.Filled.DeleteSweep, contentDescription = tr("清空对话", "Clear chat"))
+            TextButton(onClick = { showHistory = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+                Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(tr("历史", "History"), style = MaterialTheme.typography.labelLarge)
+            }
+            IconButton(onClick = { ChatSession.newChat(controller) }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
+                Icon(Icons.Filled.Add, contentDescription = tr("新对话", "New chat"))
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = tr("设置", "Settings"))
@@ -753,7 +807,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
-                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating) }
+                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating, isLastReply = msg.id == state.messages.lastOrNull { it.role == ChatRole.ASSISTANT && it.kind != ChatKind.TOOL }?.id, onRegenerate = { ChatSession.regenerate(controller) }, onEdit = { m -> ChatSession.rewind(controller, m.id)?.let { input = it.displayText ?: it.content; it.imageUri?.let { u -> ChatSession.pendingImage = android.net.Uri.parse(u) } } }) }
                     }
                 }
             }
@@ -1190,7 +1244,7 @@ private fun CopyButton(text: String) {
 }
 
 @Composable
-private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
+private fun ChatBubble(msg: ChatMessage, generating: Boolean, isLastReply: Boolean = false, onRegenerate: () -> Unit = {}, onEdit: (ChatMessage) -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     when {
         msg.role == ChatRole.USER -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1200,6 +1254,12 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
                 if (shown.isNotBlank()) Surface(color = scheme.primary, shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)) {
                     SelectionContainer {
                         Text(shown, color = scheme.onPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
+                }
+                if (!generating && shown.isNotBlank()) {
+                    TextButton(onClick = { onEdit(msg) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Icon(Icons.Filled.Edit, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp))
+                        Text(tr("编辑重发", "Edit & resend"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -1248,7 +1308,20 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean) {
                     }
                 }
                 // 一键复制（只复制正文，不含思考过程）
-                if (!generating && !msg.isError && parts.answer.isNotBlank()) CopyButton(parts.answer)
+                if (!generating && !msg.isError && parts.answer.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CopyButton(parts.answer)
+                        if (isLastReply) TextButton(onClick = onRegenerate, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+                            Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
+                            Text(tr("重新生成", "Regenerate"), style = MaterialTheme.typography.labelMedium)
+                        }
+                        val st = msg.stats.split("|")
+                        if (st.size == 2) Text(
+                            tr("首字 ", "TTFT ") + st[0] + (if (st[1] != "-") " · " + st[1] + tr(" 字/秒", " chars/s") else ""),
+                            style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1946,3 +2019,153 @@ internal fun Modifier.fadeTopEdgeWhenScrolled(scrollPx: () -> Int, maxHeight: an
                 blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
             )
         }
+
+
+/** 历史对话（参考 PocketPal 的会话列表）：搜索、按日期分组、置顶、重命名、复制、删除、多选删除。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ChatHistorySheet(onDismiss: () -> Unit, onOpen: (String) -> Unit, onNew: () -> Unit) {
+    val context = LocalContext.current
+    var items by remember { mutableStateOf<List<SavedChat>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selecting by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<SavedChat?>(null) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun reload() { scope.launch { items = withContext(kotlinx.coroutines.Dispatchers.IO) { ChatStore.list(context) } } }
+    LaunchedEffect(Unit) { items = withContext(kotlinx.coroutines.Dispatchers.IO) { ChatStore.list(context) }; loaded = true }
+
+    renaming?.let { r ->
+        var text by remember(r.id) { mutableStateOf(r.title) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(tr("重命名对话", "Rename chat")) },
+            text = { androidx.compose.material3.OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text(tr("留空则恢复自动标题", "Leave empty for the automatic title")) }) },
+            confirmButton = { TextButton(onClick = { ChatStore.rename(context, r.id, text); renaming = null; reload() }) { Text(tr("确定", "OK")) } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(tr("取消", "Cancel")) } }
+        )
+    }
+
+    val now = System.currentTimeMillis()
+    fun groupOf(c: SavedChat): String {
+        if (c.pinned) return tr("置顶", "Pinned")
+        val days = ((now - c.updatedAt) / 86_400_000L).toInt()
+        val cal = java.util.Calendar.getInstance()
+        val todayStart = cal.apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        return when {
+            c.updatedAt >= todayStart -> tr("今天", "Today")
+            c.updatedAt >= todayStart - 86_400_000L -> tr("昨天", "Yesterday")
+            days <= 7 -> tr("最近 7 天", "Last 7 days")
+            days <= 30 -> tr("最近 30 天", "Last 30 days")
+            else -> tr("更早", "Older")
+        }
+    }
+    val shown = remember(items, query) {
+        val q = query.trim()
+        items.filter { q.isEmpty() || it.title.contains(q, ignoreCase = true) }
+            .sortedWith(compareByDescending<SavedChat> { it.pinned }.thenByDescending { it.updatedAt })
+    }
+    val grouped = shown.groupBy { groupOf(it) }
+
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (selecting) tr("已选 ", "Selected ") + selected.size else tr("历史对话", "Chat history"),
+                    style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f)
+                )
+                if (selecting) {
+                    TextButton(onClick = { selected = if (selected.size == shown.size) emptySet() else shown.map { it.id }.toSet() }) { Text(tr("全选", "All")) }
+                    TextButton(
+                        enabled = selected.isNotEmpty(),
+                        onClick = {
+                            selected.forEach { id ->
+                                ChatStore.delete(context, id)
+                                if (id == ChatSession.currentId) ChatSession.currentId = ChatStore.newId()
+                            }
+                            selected = emptySet(); selecting = false; reload()
+                        }
+                    ) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { selecting = false; selected = emptySet() }) { Text(tr("取消", "Cancel")) }
+                } else {
+                    if (items.isNotEmpty()) TextButton(onClick = { selecting = true }) { Text(tr("选择", "Select")) }
+                    androidx.compose.material3.FilledTonalButton(onClick = onNew, enabled = !ChatSession.state.isGenerating) {
+                        Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("新对话", "New chat"))
+                    }
+                }
+            }
+            if (items.size > 5) {
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    placeholder = { Text(tr("搜索历史对话", "Search chats")) },
+                    shape = RoundedCornerShape(50)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            if (loaded && items.isEmpty()) {
+                Text(tr("还没有历史对话。聊过之后会自动保存在这里。", "No saved chats yet. Chats are saved here automatically."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+            } else if (loaded && shown.isEmpty()) {
+                Text(tr("没有匹配的对话", "No matching chats"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+            }
+            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                grouped.forEach { (g, list) ->
+                    item(key = "g_$g") {
+                        Text(g, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
+                    }
+                    items(list, key = { it.id }) { c ->
+                        val cur = c.id == ChatSession.currentId
+                        val checked = c.id in selected
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = when { checked -> MaterialTheme.colorScheme.tertiaryContainer; cur -> MaterialTheme.colorScheme.secondaryContainer; else -> MaterialTheme.colorScheme.surfaceContainerHigh },
+                            modifier = Modifier.fillMaxWidth().combinedClickable(
+                                onClick = { if (selecting) selected = if (checked) selected - c.id else selected + c.id else onOpen(c.id) },
+                                onLongClick = { if (!selecting) { selecting = true; selected = setOf(c.id) } }
+                            )
+                        ) {
+                            Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (selecting) {
+                                    androidx.compose.material3.Checkbox(checked, { selected = if (checked) selected - c.id else selected + c.id })
+                                } else if (c.pinned) {
+                                    Icon(Icons.Filled.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.title.ifBlank { tr("（图片对话）", "(image chat)") }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(c.updatedAt)) + " · " + c.count + tr(" 条", " msgs"),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!selecting) Box {
+                                    IconButton(onClick = { menuFor = c.id }) { Icon(Icons.Filled.MoreVert, tr("更多", "More"), Modifier.size(20.dp)) }
+                                    androidx.compose.material3.DropdownMenu(expanded = menuFor == c.id, onDismissRequest = { menuFor = null }) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(if (c.pinned) tr("取消置顶", "Unpin") else tr("置顶", "Pin")) },
+                                            onClick = { menuFor = null; ChatStore.setPinned(context, c.id, !c.pinned); reload() }
+                                        )
+                                        androidx.compose.material3.DropdownMenuItem(text = { Text(tr("重命名", "Rename")) }, onClick = { menuFor = null; renaming = c })
+                                        androidx.compose.material3.DropdownMenuItem(text = { Text(tr("复制对话", "Duplicate")) }, onClick = { menuFor = null; ChatStore.duplicate(context, c.id); reload() })
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                menuFor = null
+                                                ChatStore.delete(context, c.id)
+                                                if (cur) ChatSession.currentId = ChatStore.newId()
+                                                reload()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
