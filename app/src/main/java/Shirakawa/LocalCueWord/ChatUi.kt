@@ -1113,6 +1113,7 @@ private fun ToolCard(msg: ChatMessage) {
 }
 
 /** 点“已搜索 N 条内容”弹出的来源列表（和 PocketPal 一样：标题、链接、摘要，点一下用浏览器打开）。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchResultsSheet(query: String, hits: List<SearchHit>, onDismiss: () -> Unit) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
