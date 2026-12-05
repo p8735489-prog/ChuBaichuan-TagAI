@@ -4395,9 +4395,6 @@ fun TaggerScreen(
             }
 
             if (tab == 1) {
-            TodayAnalysisCard(
-                stats = analysisStats
-            )
 
             Card(
                 shape = RoundedCornerShape(28.dp),
@@ -4421,39 +4418,33 @@ fun TaggerScreen(
                         ) {
                             FilledTonalButton(
                                 shape = RoundedCornerShape(26.dp),
-                                modifier = Modifier.weight(1f).height(52.dp),
+                                modifier = Modifier.weight(1f).height(92.dp),
                                 onClick = { showFavoritesDialog = true }
                             ) {
-                                Icon(
-                                    Icons.Filled.Favorite,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    stringResource(R.string.favorites_title),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(28.dp))
+                                    Text(
+                                        stringResource(R.string.favorites_title),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
                             }
                             FilledTonalButton(
                                 shape = RoundedCornerShape(26.dp),
-                                modifier = Modifier.weight(1f).height(52.dp),
+                                modifier = Modifier.weight(1f).height(92.dp),
                                 onClick = { showHistoryDialog = true }
                             ) {
-                                Icon(
-                                    Icons.Filled.History,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    stringResource(R.string.history_title),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(28.dp))
+                                    Text(
+                                        stringResource(R.string.history_title),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
                             }
                         }
                         OutlinedButton(
@@ -4476,6 +4467,9 @@ fun TaggerScreen(
                     }
                 }
             }
+            TodayAnalysisCard(
+                stats = analysisStats
+            )
             }
 
             if (tab == 2) {
@@ -4497,8 +4491,6 @@ fun TaggerScreen(
                 val categories = ModelRegistry.ModelCategory.values()
                 var selectedCatIndex by remember { mutableStateOf(0) }
 
-                // ---- 设备能力概览 ----
-                DeviceCapabilityCard(deviceReport)
 
                 // ---- 下载源 + 导入（从 AiModelPage 精简提取，非重复功能）----
                 Card(
@@ -4635,6 +4627,9 @@ fun TaggerScreen(
                         )
                     }
                 }
+
+                // ---- 设备能力概览（放到最后，当参考信息）----
+                DeviceCapabilityCard(deviceReport)
             }
 
             if (tab == 3) {
