@@ -7,6 +7,9 @@
 #include <vector>
 #include <algorithm>
 #include <mutex>
+#include <cstdio>
+#include <cctype>
+#include <cstring>
 #include "llama.h"
 
 #ifdef __ANDROID__
@@ -23,7 +26,23 @@ struct Handle {
     llama_model *model = nullptr;
     llama_context *ctx = nullptr;
     int n_ctx = 0;
+    // KV 缓存里当前有效的 token（序列 0）。下一轮提示词与它有相同前缀时，只需要解码新增部分。
+    std::vector<llama_token> cache;
+    // 加载时的实际取值与说明，给界面显示（ctx、batch、KV 类型、模板来源等）
+    int n_batch = 0;
+    int n_ubatch = 0;
+    int kv_quant = 0;          // 实际生效的 KV 量化：0=F16 1=Q8_0 2=Q4_0
+    bool flash_attn = false;
+    double kv_bytes_per_token = 0;  // 估算值：2 * 层数 * (n_embd/n_head*n_head_kv) * 每元素字节
+    uint64_t model_bytes = 0;
+    std::string load_info;
+    std::string template_info;
+    // 最近一次生成的统计
+    int last_prompt_total = 0;   // 这一轮完整提示词的 token 数
+    int last_reused = 0;         // 复用了 KV 缓存里多少 token
 };
+
+std::mutex g_gen_mutex;  // 同一个模型同一时刻只允许一个线程在推理（统计读取不加锁）
 
 std::string g_last_error;
 std::once_flag g_backend_once;
@@ -175,10 +194,18 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeSupportsGpu(JNIEnv *, jobject)
     return llama_supports_gpu_offload();
 }
 
+static double kv_elem_bytes(int q) { return q == 1 ? 34.0 / 32.0 : q == 2 ? 18.0 / 32.0 : 2.0; }
+static ggml_type kv_type(int q) { return q == 1 ? GGML_TYPE_Q8_0 : q == 2 ? GGML_TYPE_Q4_0 : GGML_TYPE_F16; }
+static const char *kv_name(int q) { return q == 1 ? "Q8_0" : q == 2 ? "Q4_0" : "F16"; }
+
+// 加载模型。
+// gpu_layers<0 = 自动；load_mode：0 不映射 / 1 mmap / 2 mlock / 3 mmap+mlock / 其它=默认；repack<0 = 默认。
+// kv_quant：0=F16 1=Q8_0 2=Q4_0（是否允许由 Kotlin 按后端判断；创建失败会自动退回 F16）。
+// n_batch_req：0 = 自动。ram_budget_mb：给 KV 缓存和计算缓冲区的内存预算（0 = 不限制，按请求的上下文长度）。
 JNIEXPORT jlong JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
         JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jstring device, jboolean vocab_only,
-        jint gpu_layers, jint load_mode, jint repack) {
+        jint gpu_layers, jint load_mode, jint repack, jint kv_quant, jint n_batch_req, jint ram_budget_mb) {
     ensure_backend();
     g_last_error.clear();
     g_log_tail.clear();
@@ -208,19 +235,58 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
     }
     if (repack >= 0) mp.use_extra_bufts = repack != 0;  // 权重重新打包（CPU 上让量化权重按更快的布局重排）
     llama_model *model = llama_model_load_from_file(jstr(env, path).c_str(), mp);
-    if (!model) { 
+    if (!model) {
         set_error(std::string("无法加载模型文件（格式不支持、架构太新或文件已损坏）\n") + g_log_tail);
         return 0;
     }
     auto *h = new Handle();
     h->model = model;
+    h->model_bytes = llama_model_size(model);
     if (!vocab_only) {
-        llama_context_params cp = llama_context_default_params();
-        cp.n_ctx = (uint32_t) std::max(512, (int) n_ctx);
-        cp.n_batch = 512;
-        cp.n_threads = std::max(1, (int) n_threads);
-        cp.n_threads_batch = cp.n_threads;
-        h->ctx = llama_init_from_model(model, cp);
+        // —— 上下文长度：按内存预算自动缩小 ——
+        const int n_layer = std::max(1, (int) llama_model_n_layer(model));
+        const int n_embd = std::max(1, (int) llama_model_n_embd(model));
+        const int n_head = std::max(1, (int) llama_model_n_head(model));
+        const int n_head_kv = std::max(1, (int) llama_model_n_head_kv(model));
+        const double embd_kv = (double) n_embd / n_head * n_head_kv;
+        const int train_ctx = std::max(512, (int) llama_model_n_ctx_train(model));
+        std::string notes;
+        int want_ctx = std::max(512, std::min((int) n_ctx, train_ctx));
+        if (want_ctx < (int) n_ctx) notes += "上下文超过模型训练长度，已限制为 " + std::to_string(want_ctx) + "；";
+        int q = kv_quant;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            h->kv_bytes_per_token = 2.0 * n_layer * embd_kv * kv_elem_bytes(q);
+            int ctx_use = want_ctx;
+            if (ram_budget_mb > 0) {
+                // 预算 = 总预算 - 模型权重 - 约 256MB 计算缓冲；剩下的给 KV 缓存
+                double kv_mb = (double) ram_budget_mb - (double) h->model_bytes / 1048576.0 - 256.0;
+                int max_ctx = kv_mb > 0 ? (int) (kv_mb * 1048576.0 / h->kv_bytes_per_token) : 0;
+                max_ctx = (max_ctx / 256) * 256;
+                if (max_ctx < ctx_use) {
+                    ctx_use = std::max(512, max_ctx);
+                    notes += "内存有限，上下文自动缩小到 " + std::to_string(ctx_use) + "；";
+                }
+            }
+            llama_context_params cp = llama_context_default_params();
+            cp.n_ctx = (uint32_t) ctx_use;
+            int nb = n_batch_req > 0 ? n_batch_req : 512;
+            nb = std::max(32, std::min(nb, ctx_use));
+            cp.n_batch = (uint32_t) nb;
+            cp.n_ubatch = (uint32_t) std::min(nb, 512);
+            cp.n_threads = std::max(1, (int) n_threads);
+            cp.n_threads_batch = cp.n_threads;
+            cp.type_k = kv_type(q);
+            cp.type_v = kv_type(q);
+            // 量化的 V 缓存必须开 Flash Attention；不量化时交给 llama.cpp 自动决定
+            cp.flash_attn_type = q != 0 ? LLAMA_FLASH_ATTN_TYPE_ENABLED : LLAMA_FLASH_ATTN_TYPE_AUTO;
+            g_log_tail.clear();
+            h->ctx = llama_init_from_model(model, cp);
+            if (h->ctx) { h->kv_quant = q; h->flash_attn = q != 0; h->n_batch = nb; h->n_ubatch = (int) cp.n_ubatch; break; }
+            if (q != 0) { notes += std::string("当前后端不支持 ") + kv_name(q) + " KV 缓存，已退回 F16；"; q = 0; continue; }
+            // F16 也失败：把上下文砍半再试
+            if (want_ctx > 1024) { want_ctx /= 2; notes += "创建上下文失败，已缩小上下文重试；"; continue; }
+            break;
+        }
         if (!h->ctx) {
             llama_model_free(model);
             delete h;
@@ -228,20 +294,92 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
             return 0;
         }
         h->n_ctx = (int) llama_n_ctx(h->ctx);
+        h->load_info = "ctx=" + std::to_string(h->n_ctx) + " batch=" + std::to_string(h->n_batch) + "/" + std::to_string(h->n_ubatch) +
+                       " kv=" + kv_name(h->kv_quant) + " fa=" + (h->flash_attn ? "on" : "auto") +
+                       " kvMB=" + std::to_string((long) (h->kv_bytes_per_token * h->n_ctx / 1048576.0)) +
+                       " modelMB=" + std::to_string((long) (h->model_bytes / 1048576)) + "|" + notes;
     }
     return (jlong) (intptr_t) h;
+}
+
+JNIEXPORT jstring JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoadInfo(JNIEnv *env, jobject, jlong handle) {
+    auto *h = (Handle *) (intptr_t) handle;
+    return to_jstring(env, h ? h->load_info : "");
 }
 
 JNIEXPORT void JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeFree(JNIEnv *, jobject, jlong handle) {
     auto *h = (Handle *) (intptr_t) handle;
     if (!h) return;
+    std::lock_guard<std::mutex> lk(g_gen_mutex);  // 等正在进行的推理结束再释放，避免释放后还在使用
     if (h->ctx) llama_free(h->ctx);
     if (h->model) llama_model_free(h->model);
     delete h;
 }
 
-// 把对话套上模型自带的聊天模板；模板缺失/不支持时退回 chatml。返回提示词。
+// 清空 KV 缓存（换了对话、手动重置时用）
+JNIEXPORT void JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeResetCache(JNIEnv *, jobject, jlong handle) {
+    auto *h = (Handle *) (intptr_t) handle;
+    if (!h || !h->ctx) return;
+    std::lock_guard<std::mutex> lk(g_gen_mutex);
+    llama_memory_clear(llama_get_memory(h->ctx), true);
+    h->cache.clear();
+}
+
+// ——— 聊天模板 ———
+// 1) 用 GGUF 内置模板；2) 内置模板 llama.cpp 解析不了（新式 jinja 等）时，按架构/名称猜一个同类内置模板；
+// 3) 都不行才退回 ChatML，并把“回退”写进 template_info，让界面能告诉用户。
+static std::string meta_str(llama_model *m, const char *key) {
+    char buf[256];
+    int32_t n = llama_model_meta_val_str(m, key, buf, sizeof(buf));
+    return n > 0 ? std::string(buf, (size_t) std::min<int32_t>(n, (int32_t) sizeof(buf) - 1)) : std::string();
+}
+
+static std::string lower(std::string s) { for (auto &c : s) c = (char) tolower((unsigned char) c); return s; }
+
+static const char *guess_template_name(llama_model *m) {
+    std::string arch = lower(meta_str(m, "general.architecture"));
+    std::string name = lower(meta_str(m, "general.name"));
+    auto has = [&](const char *k) { return arch.find(k) != std::string::npos || name.find(k) != std::string::npos; };
+    if (has("gemma")) return "gemma";
+    if (has("phi4")) return "phi4";
+    if (has("phi3") || has("phi-3")) return "phi3";
+    if (has("llama") && (has("llama-3") || has("llama3") || has("3.1") || has("3.2") || has("3.3"))) return "llama3";
+    if (has("llama4")) return "llama4";
+    if (has("mistral") || has("mixtral")) return "mistral-v7";
+    if (has("deepseek")) return "deepseek3";
+    if (has("glm4")) return "chatglm4";
+    if (has("command-r") || has("cohere")) return "command-r";
+    if (has("granite")) return "granite";
+    if (has("exaone")) return "exaone3";
+    if (has("qwen") || has("yi") || has("smollm") || has("internlm") || has("olmo")) return "chatml";
+    return nullptr;
+}
+
+// 返回 apply 后的长度，<0 失败；used 返回实际采用的来源
+static int32_t apply_template(Handle *h, const std::vector<llama_chat_message> &msgs, std::vector<char> &buf, std::string &used) {
+    auto run = [&](const char *t) {
+        int32_t len = llama_chat_apply_template(t, msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
+        if (len > (int32_t) buf.size()) {
+            buf.resize((size_t) len + 64);
+            len = llama_chat_apply_template(t, msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
+        }
+        return len;
+    };
+    const char *tmpl = llama_model_chat_template(h->model, nullptr);
+    int32_t len = -1;
+    if (tmpl) { len = run(tmpl); if (len >= 0) { used = "GGUF 内置模板"; return len; } }
+    if (const char *g = guess_template_name(h->model)) {
+        len = run(g);
+        if (len >= 0) { used = std::string(tmpl ? "内置模板无法解析，按架构选用 " : "模型没带模板，按架构选用 ") + g; return len; }
+    }
+    len = run("chatml");
+    used = tmpl ? "内置模板无法解析，已回退 ChatML" : "模型没带模板，已回退 ChatML";
+    return len;
+}
+
 JNIEXPORT jstring JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeApplyTemplate(
         JNIEnv *env, jobject, jlong handle, jobjectArray roles, jobjectArray contents) {
@@ -251,34 +389,63 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeApplyTemplate(
     std::vector<std::string> r(n), c(n);
     std::vector<llama_chat_message> msgs(n);
     for (jsize i = 0; i < n; i++) {
-        r[i] = jstr(env, (jstring) env->GetObjectArrayElement(roles, i));
-        c[i] = jstr(env, (jstring) env->GetObjectArrayElement(contents, i));
+        jstring jr = (jstring) env->GetObjectArrayElement(roles, i);
+        jstring jc = (jstring) env->GetObjectArrayElement(contents, i);
+        r[i] = jstr(env, jr);
+        c[i] = jstr(env, jc);
+        env->DeleteLocalRef(jr);
+        env->DeleteLocalRef(jc);
         msgs[i] = {r[i].c_str(), c[i].c_str()};
     }
-    const char *tmpl = llama_model_chat_template(h->model, nullptr);
     std::vector<char> buf(1 << 14);
-    int32_t len = llama_chat_apply_template(tmpl ? tmpl : "chatml", msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
-    if (len < 0) len = llama_chat_apply_template("chatml", msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
-    if (len > (int32_t) buf.size()) {
-        buf.resize(len);
-        len = llama_chat_apply_template(tmpl ? tmpl : "chatml", msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
-        if (len < 0) len = llama_chat_apply_template("chatml", msgs.data(), msgs.size(), true, buf.data(), (int32_t) buf.size());
-    }
+    std::string used;
+    int32_t len = apply_template(h, msgs, buf, used);
     if (len < 0) { set_error("聊天模板应用失败"); return to_jstring(env, ""); }
+    h->template_info = used;
     return to_jstring(env, std::string(buf.data(), (size_t) len));
 }
 
+JNIEXPORT jstring JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeTemplateInfo(JNIEnv *env, jobject, jlong handle) {
+    auto *h = (Handle *) (intptr_t) handle;
+    return to_jstring(env, h ? h->template_info : "");
+}
+
+// 数一下一段文字有多少 token（用来按 token 数裁剪上下文，不碰 KV 缓存）
+JNIEXPORT jint JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeCountTokens(JNIEnv *env, jobject, jlong handle, jstring text) {
+    auto *h = (Handle *) (intptr_t) handle;
+    if (!h || !h->model) return -1;
+    std::string t = jstr(env, text);
+    const llama_vocab *vocab = llama_model_get_vocab(h->model);
+    int32_t need = -llama_tokenize(vocab, t.c_str(), (int32_t) t.size(), nullptr, 0, true, true);
+    return need < 0 ? -1 : need;
+}
+
+// 实时统计（可在推理线程之外调用，只读）：
+// "提示词token数,提示词毫秒,生成token数,生成毫秒,本轮复用token数,本轮提示词总token,KV已用token,ctx,KV估算字节"
+JNIEXPORT jstring JNICALL
+Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeStats(JNIEnv *env, jobject, jlong handle) {
+    auto *h = (Handle *) (intptr_t) handle;
+    if (!h || !h->ctx) return to_jstring(env, "");
+    llama_perf_context_data d = llama_perf_context(h->ctx);
+    char out[256];
+    snprintf(out, sizeof(out), "%d,%.1f,%d,%.1f,%d,%d,%d,%d,%.0f", d.n_p_eval, d.t_p_eval_ms, d.n_eval, d.t_eval_ms,
+             h->last_reused, h->last_prompt_total, (int) h->cache.size(), h->n_ctx, h->kv_bytes_per_token * (double) h->cache.size());
+    return to_jstring(env, out);
+}
+
 static jint generate_impl(JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
-                          jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback);
+                          jfloat temperature, jfloat top_p, jint top_k, jfloat min_p, jfloat repeat_penalty, jobject callback);
 
 // 返回：>=0 生成的 token 数；-1 出错（见 nativeLastError）；-2 提示词超过上下文
 // callback: Kotlin 的 (String) -> Boolean 对象，返回 false 表示停止。
 JNIEXPORT jint JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
         JNIEnv *env, jobject self, jlong handle, jstring prompt, jint max_tokens,
-        jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback) {
+        jfloat temperature, jfloat top_p, jint top_k, jfloat min_p, jfloat repeat_penalty, jobject callback) {
     try {
-        return generate_impl(env, handle, prompt, max_tokens, temperature, top_p, top_k, repeat_penalty, callback);
+        return generate_impl(env, handle, prompt, max_tokens, temperature, top_p, top_k, min_p, repeat_penalty, callback);
     } catch (const std::exception &e) {
         set_error(std::string("推理出现异常：") + e.what());
         return -1;
@@ -290,10 +457,11 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
 
 static jint generate_impl(
         JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
-        jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback) {
+        jfloat temperature, jfloat top_p, jint top_k, jfloat min_p, jfloat repeat_penalty, jobject callback) {
     auto *h = (Handle *) (intptr_t) handle;
     g_last_error.clear();
     if (!h || !h->ctx) { set_error("模型尚未加载"); return -1; }
+    std::lock_guard<std::mutex> lk(g_gen_mutex);
 
     jclass cb_cls = env->GetObjectClass(callback);
     jmethodID on_piece = env->GetMethodID(cb_cls, "onPiece", "(Ljava/lang/String;)Z");
@@ -311,14 +479,31 @@ static jint generate_impl(
     }
     if ((int) toks.size() >= h->n_ctx - 8) return -2;
 
-    // 每一轮都清空缓存、整段重新计算：实现简单，且历史由上层按条数裁剪
-    llama_memory_clear(llama_get_memory(h->ctx), true);
+    // —— KV 缓存复用 ——
+    // 找出新提示词与缓存里已有 token 的最长公共前缀，把后面的部分从 KV 里删掉，只解码新增的 token。
+    // 至少要重新解码最后一个 token（需要它的 logits）。个别模型（循环/滑窗注意力）不支持只删一段，
+    // llama_memory_seq_rm 返回 false 时退回整段重算，保证结果正确。
+    llama_memory_t mem = llama_get_memory(h->ctx);
+    size_t common = 0;
+    const size_t lim = std::min(h->cache.size(), toks.size());
+    while (common < lim && h->cache[common] == toks[common]) common++;
+    if (common >= toks.size()) common = toks.size() - 1;
+    if (common > 0) {
+        if (!llama_memory_seq_rm(mem, 0, (llama_pos) common, -1)) { llama_memory_clear(mem, true); common = 0; }
+    } else {
+        llama_memory_clear(mem, true);
+    }
+    h->cache.resize(common);
+    h->last_reused = (int) common;
+    h->last_prompt_total = (int) toks.size();
+    llama_perf_context_reset(h->ctx);
 
     llama_sampler *smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (temperature <= 0.01f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {
         llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k > 0 ? top_k : 40));  // 先截断候选，小模型更不容易胡言乱语
+        if (min_p > 0.001f) llama_sampler_chain_add(smpl, llama_sampler_init_min_p(min_p, 1));
         if (repeat_penalty > 1.001f)  // 重复惩罚放在 top-k 之后，只扫候选词，不拖慢
             llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, repeat_penalty, 0.0f, 0.0f));
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
@@ -326,40 +511,48 @@ static jint generate_impl(
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
 
-    const int batch_sz = (int) llama_n_batch(h->ctx);
+    const int batch_sz = std::max(1, (int) llama_n_batch(h->ctx));
     int generated = 0;
     int rc = 0;
 
-    // 1) 分块处理提示词
-    for (size_t off = 0; off < toks.size(); off += batch_sz) {
+    // 1) 只分块处理“新增”的提示词
+    for (size_t off = common; off < toks.size(); off += batch_sz) {
         int cnt = (int) std::min<size_t>(batch_sz, toks.size() - off);
         if (llama_decode(h->ctx, llama_batch_get_one(toks.data() + off, cnt)) != 0) {
-            set_error("处理提示词失败"); rc = -1; break;
+            set_error("处理提示词失败");
+            llama_memory_clear(mem, true); h->cache.clear();  // KV 状态不可信，丢弃
+            rc = -1; break;
         }
+        h->cache.insert(h->cache.end(), toks.begin() + off, toks.begin() + off + cnt);
     }
 
     // 2) 逐 token 生成
     std::string pending;  // 还没凑成完整 UTF-8 字符的字节
     char piece[256];
     while (rc == 0 && generated < max_tokens) {
-        if ((int) toks.size() + generated >= h->n_ctx - 1) break;  // 上下文满了，正常结束
+        if ((int) h->cache.size() >= h->n_ctx - 1) break;  // 上下文满了，正常结束
         llama_token tok = llama_sampler_sample(smpl, h->ctx, -1);
         if (llama_vocab_is_eog(vocab, tok)) break;
         int32_t pl = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, true);
         if (pl > 0) pending.append(piece, (size_t) pl);
         size_t ok = complete_utf8_prefix(pending);
+        bool stop = false;
         if (ok > 0) {
             jstring js = to_jstring(env, pending.substr(0, ok));
             pending.erase(0, ok);
             jboolean go = env->CallBooleanMethod(callback, on_piece, js);
             env->DeleteLocalRef(js);
-            if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
-            if (!go) { generated++; break; }
+            if (env->ExceptionCheck()) { env->ExceptionClear(); stop = true; }
+            else if (!go) stop = true;
         }
         generated++;
+        if (stop) break;  // 这个 token 没有解码，也就没有进入 KV，缓存保持一致
         if (llama_decode(h->ctx, llama_batch_get_one(&tok, 1)) != 0) {
-            set_error("生成过程中解码失败"); rc = -1; break;
+            set_error("生成过程中解码失败");
+            llama_memory_clear(mem, true); h->cache.clear();
+            rc = -1; break;
         }
+        h->cache.push_back(tok);
     }
     llama_sampler_free(smpl);
     return rc == 0 ? generated : rc;

@@ -52,10 +52,15 @@ object LlamaNative {
     external fun nativeLastError(): String
     external fun nativeSystemInfo(): String
     external fun nativeSupportsGpu(): Boolean
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, device: String, vocabOnly: Boolean, gpuLayers: Int, loadMode: Int, repack: Int): Long
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, device: String, vocabOnly: Boolean, gpuLayers: Int, loadMode: Int, repack: Int, kvQuant: Int, nBatch: Int, ramBudgetMb: Int): Long
+    external fun nativeLoadInfo(handle: Long): String
+    external fun nativeResetCache(handle: Long)
+    external fun nativeTemplateInfo(handle: Long): String
+    external fun nativeCountTokens(handle: Long, text: String): Int
+    external fun nativeStats(handle: Long): String
     external fun nativeFree(handle: Long)
     external fun nativeApplyTemplate(handle: Long, roles: Array<String>, contents: Array<String>): String
-    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, temperature: Float, topP: Float, topK: Int, repeatPenalty: Float, callback: PieceCallback): Int
+    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, temperature: Float, topP: Float, topK: Int, minP: Float, repeatPenalty: Float, callback: PieceCallback): Int
 
     data class NativeDevice(val name: String, val description: String, val type: Int)
 
@@ -87,20 +92,43 @@ object LlamaNative {
  * 真正的本地推理引擎：llama.cpp（CPU，构建时探测到 Vulkan 则带 GPU）。
  * device：auto / cpu / gpu / npu。NPU（高通 Hexagon）需要 Hexagon SDK，这个构建没有，会回落到 GPU 或 CPU。
  */
-/** 本地推理的高级参数。gpuLayers<0 = 自动；loadMode：-1 默认 / 0 不映射 / 1 mmap / 2 mlock / 3 mmap+mlock；repack：-1 默认 / 0 关 / 1 开。 */
+/**
+ * 本地推理的高级参数。gpuLayers<0 = 自动；loadMode：-1 默认 / 0 不映射 / 1 mmap / 2 mlock / 3 mmap+mlock；repack：-1 默认 / 0 关 / 1 开；
+ * kvQuant：0 = F16 / 1 = Q8_0 / 2 = Q4_0（只在 CPU / Vulkan 后端生效）；batch：0 = 按内存自动。
+ */
 data class LlamaAdvanced(
     val gpuLayers: Int = -1,
     val loadMode: Int = -1,
     val repack: Int = -1,
     val topK: Int = 40,
-    val repeatPenalty: Float = 1.0f
+    val minP: Float = 0f,
+    val repeatPenalty: Float = 1.0f,
+    val kvQuant: Int = 0,
+    val batch: Int = 0
 )
+
+/** 推理性能快照。数值全部来自 llama.cpp 自己的计时（llama_perf_context）和系统内存统计，不做估造。 */
+data class LlamaMetrics(
+    val promptTokens: Int, val promptMs: Double,
+    val genTokens: Int, val genMs: Double,
+    val reusedTokens: Int, val promptTotal: Int,
+    val kvTokens: Int, val nCtx: Int, val kvBytesEstimate: Long,
+    val ramMb: Long, val trimmedMessages: Int
+) {
+    /** 提示词处理速度（只统计这一轮真正解码的 token，复用的不算）。没有数据返回 null。 */
+    val ppSpeed: Double? get() = if (promptTokens > 0 && promptMs > 1.0) promptTokens * 1000.0 / promptMs else null
+    val tgSpeed: Double? get() = if (genTokens > 0 && genMs > 1.0) genTokens * 1000.0 / genMs else null
+}
 
 class LlamaCppEngine(
     private val threads: () -> Int,
     private val device: () -> String,
     private val contextSize: () -> Int = { 4096 },
-    private val adv: () -> LlamaAdvanced = { LlamaAdvanced() }
+    private val adv: () -> LlamaAdvanced = { LlamaAdvanced() },
+    /** 给“模型 + KV 缓存”的内存预算（MB），0 = 不限制。由界面层按设备当前可用内存算。 */
+    private val memBudgetMb: () -> Int = { 0 },
+    /** 当前设备总内存（GB），用来自动选 batch。 */
+    private val totalRamGb: () -> Double = { 8.0 }
 ) : LlmEngine {
     override val name: String = "llama.cpp"
     override val isAvailable: Boolean get() = LlamaNative.ensureLoaded()
@@ -108,6 +136,21 @@ class LlamaCppEngine(
     private val lock = Any()
     @Volatile private var handle = 0L
     @Volatile private var stopRequested = false
+    @Volatile private var busy = false
+    /** 最近加载的模型文件：闲置卸载后，下次发送时按它自动重新加载。显式 unload() 会清掉它。 */
+    @Volatile private var lastModelFile: File? = null
+    @Volatile private var lastUsedAt = System.currentTimeMillis()
+    @Volatile var ctxActual: Int = 0
+        private set
+    /** 加载时的实际取值与自动调整说明，如 "ctx=4096 batch=512/512 kv=F16 …"。 */
+    @Volatile var loadInfo: String = ""
+        private set
+    @Volatile var templateInfo: String = ""
+        private set
+    @Volatile private var lastTrimmed = 0
+    @Volatile private var lastRun: LlamaMetrics? = null
+    @Volatile var idleUnloaded = false
+        private set
 
     /** 最近一次实际使用的设备说明，给界面显示。 */
     @Volatile var lastDeviceNote: String = ""
@@ -147,10 +190,20 @@ class LlamaCppEngine(
                 chosen == "GPUOpenCL" -> "GPU (OpenCL)"
                 else -> "GPU (Vulkan)"
             }
-            var h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), chosen ?: "", false, adv().gpuLayers, adv().loadMode, adv().repack)
+            // KV 量化只有 CPU 和 Vulkan 后端兼容（OpenCL / Hexagon 没有量化 KV 的 Flash Attention 内核），其余强制 F16，不硬开
+            fun kvFor(dev: String?): Int = if (dev == null || dev == "Vulkan") adv().kvQuant else 0
+            val gb = totalRamGb()
+            val batch = if (adv().batch > 0) adv().batch else if (gb >= 10) 1024 else if (gb >= 6) 512 else 256
+            fun doLoad(dev: String?) = LlamaNative.nativeLoad(
+                modelFile.absolutePath, contextSize(), threads(), dev ?: "", false,
+                adv().gpuLayers, adv().loadMode, adv().repack, kvFor(dev), batch, memBudgetMb()
+            )
+            var usedDev = chosen
+            var h = doLoad(chosen)
             if (h == 0L && chosen != null) { // 加速设备加载失败（驱动、量化格式不支持很常见）：自动退回 CPU 再试一次
                 val why = LlamaNative.nativeLastError()
-                h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), "", false, adv().gpuLayers, adv().loadMode, adv().repack)
+                usedDev = null
+                h = doLoad(null)
                 note = "CPU（${note.substringBefore(' ')} 加载失败，已自动回落${if (why.isNotBlank()) "：$why" else ""}）"
             }
             if (h == 0L) {
@@ -163,8 +216,76 @@ class LlamaCppEngine(
             }
             lastDeviceNote = note
             handle = h
+            val info = LlamaNative.nativeLoadInfo(h)
+            loadInfo = info.substringBefore('|')
+            ctxActual = Regex("ctx=(\\d+)").find(info)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val adjust = info.substringAfter('|', "")
+            if (adjust.isNotBlank()) lastDeviceNote = "$lastDeviceNote · $adjust"
+            if (adv().kvQuant != 0 && usedDev != null && usedDev != "Vulkan") lastDeviceNote += " · KV 量化只支持 CPU / Vulkan，已用 F16"
+            lastModelFile = modelFile
+            lastUsedAt = System.currentTimeMillis()
+            idleUnloaded = false
+            templateInfo = ""
+            lastRun = null
         }
         return Result.success(Unit)
+    }
+
+    /** 闲置卸载后，发送消息时自动把模型装回来。 */
+    private fun ensureResident(): Result<Unit> {
+        if (handle != 0L) return Result.success(Unit)
+        val f = lastModelFile ?: return Result.failure(IllegalStateException("模型尚未加载"))
+        if (!f.isFile) return Result.failure(IllegalStateException("模型文件不见了：${f.name}"))
+        val keep = f
+        val r = load(keep)
+        if (r.isSuccess) lastModelFile = keep
+        return r
+    }
+
+    /** 闲置超过 minutes 分钟就释放模型内存（0 = 不自动卸载）。返回是否真的卸载了。 */
+    fun unloadIfIdle(minutes: Int): Boolean {
+        if (minutes <= 0 || handle == 0L || busy) return false
+        if (System.currentTimeMillis() - lastUsedAt < minutes * 60_000L) return false
+        return releaseKeepingFile()
+    }
+
+    /** 系统内存紧张时调用：没在生成就释放模型，保留文件路径，下次发送自动重新加载。 */
+    fun releaseKeepingFile(): Boolean {
+        if (busy) return false
+        synchronized(lock) {
+            val h = handle
+            if (h == 0L) return false
+            val keep = lastModelFile
+            handle = 0L
+            LlamaNative.nativeFree(h)
+            lastModelFile = keep
+            idleUnloaded = true
+            return true
+        }
+    }
+
+    /** 当前性能快照（没加载模型时返回最近一次生成的结果）。可在任意线程轮询。 */
+    fun metrics(): LlamaMetrics? {
+        val h = handle
+        if (h == 0L) return lastRun
+        val p = runCatching { LlamaNative.nativeStats(h).split(',') }.getOrNull() ?: return lastRun
+        if (p.size < 9) return lastRun
+        val ram = runCatching { android.os.Debug.getPss() / 1024 }.getOrDefault(0L)
+        return LlamaMetrics(
+            promptTokens = p[0].toIntOrNull() ?: 0, promptMs = p[1].toDoubleOrNull() ?: 0.0,
+            genTokens = p[2].toIntOrNull() ?: 0, genMs = p[3].toDoubleOrNull() ?: 0.0,
+            reusedTokens = p[4].toIntOrNull() ?: 0, promptTotal = p[5].toIntOrNull() ?: 0,
+            kvTokens = p[6].toIntOrNull() ?: 0, nCtx = p[7].toIntOrNull() ?: 0,
+            kvBytesEstimate = p[8].toDoubleOrNull()?.toLong() ?: 0L, ramMb = ram, trimmedMessages = lastTrimmed
+        )
+    }
+
+    override fun runSummary(): String? {
+        val m = lastRun ?: return null
+        val pp = m.ppSpeed?.let { "提示 %.1f t/s".format(java.util.Locale.US, it) }
+        val tg = m.tgSpeed?.let { "生成 %.1f t/s".format(java.util.Locale.US, it) }
+        val reuse = if (m.reusedTokens > 0) "复用 ${m.reusedTokens} tok" else null
+        return listOfNotNull(pp, tg, reuse).joinToString(" · ").ifBlank { null }
     }
 
     override fun generate(
@@ -174,32 +295,65 @@ class LlamaCppEngine(
         isCancelled: () -> Boolean
     ): Result<Unit> {
         stopRequested = false
-        synchronized(lock) {
-            val h = handle
-            if (h == 0L) return Result.failure(IllegalStateException("模型尚未加载"))
-            val roles = messages.map { if (it.role == ChatRole.SYSTEM) "system" else if (it.role == ChatRole.USER) "user" else "assistant" }.toTypedArray()
-            val contents = messages.map { it.content }.toTypedArray()
-            val prompt = LlamaNative.nativeApplyTemplate(h, roles, contents)
-            if (prompt.isEmpty()) return Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "聊天模板失败" }))
-            val tail = StringBuilder()
-            val cb = object : PieceCallback {
-                override fun onPiece(piece: String): Boolean {
-                    if (stopRequested || isCancelled()) return false
-                    onToken(piece)
-                    if (params.stop.isNotEmpty()) {
-                        tail.append(piece)
-                        if (tail.length > 256) tail.delete(0, tail.length - 256)
-                        if (params.stop.any { tail.endsWith(it) }) return false
+        busy = true
+        try {
+            ensureResident().onFailure { return Result.failure(it) }
+            synchronized(lock) {
+                val h = handle
+                if (h == 0L) return Result.failure(IllegalStateException("模型尚未加载"))
+                fun render(list: List<ChatMessage>): String {
+                    val roles = list.map { if (it.role == ChatRole.SYSTEM) "system" else if (it.role == ChatRole.USER) "user" else "assistant" }.toTypedArray()
+                    return LlamaNative.nativeApplyTemplate(h, roles, list.map { it.content }.toTypedArray())
+                }
+                // 按 token 数管理上下文：留出生成空间，超出就从最旧的非系统消息开始丢，而不是按条数硬砍
+                val nCtx = ctxActual.takeIf { it > 0 } ?: contextSize()
+                val reserve = params.maxTokens.coerceIn(128, (nCtx / 2).coerceAtLeast(128))
+                var msgs = messages
+                var prompt = render(msgs)
+                if (prompt.isEmpty()) return Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "聊天模板失败" }))
+                var tokens = LlamaNative.nativeCountTokens(h, prompt)
+                var dropped = 0
+                while (tokens >= 0 && tokens + reserve > nCtx) {
+                    val idx = msgs.indexOfFirst { it.role != ChatRole.SYSTEM }
+                    if (idx < 0 || msgs.size - idx <= 1) break // 只剩最后一条了，不能再丢
+                    val next = msgs.toMutableList().also { it.removeAt(idx) }
+                    // 丢掉之后开头如果是助手消息，一并丢掉：很多模板要求用户/助手交替，开头不能是助手
+                    while (true) {
+                        val i = next.indexOfFirst { it.role != ChatRole.SYSTEM }
+                        if (i >= 0 && next.size - i > 1 && next[i].role == ChatRole.ASSISTANT) next.removeAt(i) else break
                     }
-                    return true
+                    dropped += msgs.size - next.size
+                    msgs = next
+                    prompt = render(msgs)
+                    tokens = LlamaNative.nativeCountTokens(h, prompt)
+                }
+                lastTrimmed = dropped
+                templateInfo = LlamaNative.nativeTemplateInfo(h)
+                val tail = StringBuilder()
+                val cb = object : PieceCallback {
+                    override fun onPiece(piece: String): Boolean {
+                        if (stopRequested || isCancelled()) return false
+                        onToken(piece)
+                        if (params.stop.isNotEmpty()) {
+                            tail.append(piece)
+                            if (tail.length > 256) tail.delete(0, tail.length - 256)
+                            if (params.stop.any { tail.endsWith(it) }) return false
+                        }
+                        return true
+                    }
+                }
+                val a = adv()
+                val n = LlamaNative.nativeGenerate(h, prompt, params.maxTokens, params.temperature, params.topP, a.topK, a.minP, a.repeatPenalty, cb)
+                lastUsedAt = System.currentTimeMillis()
+                lastRun = metrics()
+                return when {
+                    n >= 0 -> Result.success(Unit)
+                    n == -2 -> Result.failure(IllegalStateException("最新这条消息本身就超过了模型的上下文（${nCtx} token），请缩短内容，或在【模型】页调大本地上下文"))
+                    else -> Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "生成失败" }))
                 }
             }
-            val n = LlamaNative.nativeGenerate(h, prompt, params.maxTokens, params.temperature, params.topP, adv().topK, adv().repeatPenalty, cb)
-            return when {
-                n >= 0 -> Result.success(Unit)
-                n == -2 -> Result.failure(IllegalStateException("对话太长，超过了模型的上下文，请清空后重试"))
-                else -> Result.failure(IllegalStateException(LlamaNative.nativeLastError().ifBlank { "生成失败" }))
-            }
+        } finally {
+            busy = false
         }
     }
 
@@ -208,6 +362,8 @@ class LlamaCppEngine(
         synchronized(lock) {
             val h = handle
             handle = 0L
+            lastModelFile = null
+            idleUnloaded = false
             if (h != 0L) LlamaNative.nativeFree(h)
         }
     }

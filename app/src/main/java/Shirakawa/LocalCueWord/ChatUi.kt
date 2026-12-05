@@ -191,7 +191,22 @@ object LlmPrefs {
     fun activeGguf(c: Context): String = sp(c).getString("active_gguf", "") ?: ""
 
     /** 推理线程：用大约 3/4 的核心，留一些给界面。 */
-    fun inferThreads(): Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+    /**
+     * 推理线程数：优先数“大核 + 中核”（最高频率 ≥ 最大值 80% 的核心），生成阶段受内存带宽限制，线程再多也没有收益，所以上限 5；
+     * 读不到频率信息时退回“核心数的一半，限制在 2~4”。
+     */
+    fun inferThreads(): Int {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val freqs = (0 until cores).mapNotNull {
+            runCatching { java.io.File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrNull()
+        }
+        if (freqs.size == cores && freqs.isNotEmpty()) {
+            val top = freqs.max()
+            val fast = freqs.count { it >= top * 0.8 }
+            if (fast >= 2) return fast.coerceIn(2, 5)
+        }
+        return (cores / 2).coerceIn(2, 4)
+    }
 
     // ── 对话上下文（用户可调）──
     /** 本地模型的上下文窗口（token）。越大能记得越多，但更占内存；改动在下次加载模型时生效。 */
@@ -205,11 +220,16 @@ object LlmPrefs {
     fun repack(c: Context): Boolean = sp(c).getBoolean("repack", true)
     fun topK(c: Context): Int = sp(c).getInt("top_k", 40)
     fun repeatPenalty(c: Context): Float = sp(c).getFloat("repeat_penalty", 1.0f)
+    fun kvQuant(c: Context): Int = sp(c).getInt("kv_quant", 0)
+    fun minP(c: Context): Float = sp(c).getFloat("min_p", 0f)
+    /** 闲置多少分钟后自动卸载本地模型（0 = 不卸载）。 */
+    fun idleUnloadMin(c: Context): Int = sp(c).getInt("idle_unload_min", 10)
+    fun showMonitor(c: Context): Boolean = sp(c).getBoolean("show_monitor", true)
     fun advanced(c: Context) = LlamaAdvanced(
         gpuLayers = gpuLayers(c),
         loadMode = (if (mmap(c)) 1 else 0) or (if (mlock(c)) 2 else 0),
         repack = if (repack(c)) 1 else 0,
-        topK = topK(c), repeatPenalty = repeatPenalty(c)
+        topK = topK(c), minP = minP(c), repeatPenalty = repeatPenalty(c), kvQuant = kvQuant(c)
     )
 
     fun historyLimit(c: Context): Int = sp(c).getInt("history_limit", 24).coerceIn(2, 200)
@@ -386,7 +406,29 @@ object ChatSession {
 
     @Synchronized
     fun llamaEngine(app: Context): LlamaCppEngine =
-        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }, contextSize = { LlmPrefs.contextSize(app) }, adv = { LlmPrefs.advanced(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
+        llama ?: (LlamaCppEngine(
+            threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }, contextSize = { LlmPrefs.contextSize(app) },
+            adv = { LlmPrefs.advanced(app) },
+            memBudgetMb = {
+                // 留给“模型 + KV 缓存”的内存：当前可用内存的 80%，且不超过总内存的 55%，给系统和本应用其它部分留余地
+                val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+                minOf(mi.availMem / 1048576.0 * 0.8, mi.totalMem / 1048576.0 * 0.55).toInt()
+            },
+            totalRamGb = { DeviceTier.ramGb(app) }
+        ).also {
+            LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it
+            // 每分钟检查一次：闲置够久就卸载模型，下次发送自动重新加载
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "llama-idle").apply { isDaemon = true } }
+                .scheduleWithFixedDelay({ runCatching { it.unloadIfIdle(LlmPrefs.idleUnloadMin(app)) } }, 1, 1, java.util.concurrent.TimeUnit.MINUTES)
+        })
+
+    /** 系统内存紧张（应用在后台 / 前台但内存告急）时，没在生成就释放本地模型。 */
+    fun onTrimMemory(level: Int) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            runCatching { llama?.releaseKeepingFile() }
+        }
+    }
 
     private fun applyReady(c: ChatController, app: Context) {
         if (mode == "gguf") {
@@ -795,6 +837,8 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             }
         }
 
+        if (mode == "gguf" && state.loadedModelName != null && LlmPrefs.showMonitor(context)) ChatMonitorBar(generating = state.isGenerating)
+
         Box(modifier = Modifier.weight(1f).fillMaxWidth().fadeTopEdge(14.dp)) {
             if (state.messages.isEmpty()) {
                 ChatEmptyState(mode = mode, onPick = { input = it })
@@ -940,6 +984,46 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                     }
                 }
             )
+        }
+    }
+}
+
+/** 推理监控条：生成中每 0.5 秒刷新，平时 3 秒；点一下展开详情。数值来自 llama.cpp 计时与系统内存统计。 */
+@Composable
+private fun ChatMonitorBar(generating: Boolean) {
+    val context = LocalContext.current
+    val engine = remember { ChatSession.llamaEngine(context) }
+    var m by remember { mutableStateOf(engine.metrics()) }
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(generating) {
+        while (true) { m = withContext(kotlinx.coroutines.Dispatchers.Default) { engine.metrics() }; kotlinx.coroutines.delay(if (generating) 500 else 3000) }
+    }
+    fun f1(v: Double?) = v?.let { "%.1f".format(java.util.Locale.US, it) } ?: "—"
+    fun tok(n: Int) = if (n >= 1000) "%.1fk".format(java.util.Locale.US, n / 1000.0) else n.toString()
+    val cur = m
+    val line = if (engine.idleUnloaded) tr("模型已因闲置或内存紧张卸载，下次发送会自动重新加载", "Model unloaded (idle / low memory); it reloads on the next message")
+    else if (cur == null) tr("推理监控：发一条消息后显示速度", "Monitor: speed shows after the first message")
+    else tr("提示 ", "Prompt ") + f1(cur.ppSpeed) + " · " + tr("生成 ", "Gen ") + f1(cur.tgSpeed) + " t/s · KV " + tok(cur.kvTokens) + "/" + tok(cur.nCtx) + " · RAM " + "%.1f".format(java.util.Locale.US, cur.ramMb / 1024.0) + " GB"
+    Surface(
+        shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).clickable { open = !open }.animateContentSize()
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis)
+            if (open) {
+                val dev = engine.lastDeviceNote
+                if (dev.isNotBlank()) Text(dev, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (engine.loadInfo.isNotBlank()) Text(engine.loadInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (engine.templateInfo.isNotBlank()) Text(tr("聊天模板：", "Chat template: ") + engine.templateInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                cur?.let {
+                    Text(
+                        tr("本轮提示词 ", "Prompt ") + it.promptTotal + " tok" + tr("，复用缓存 ", ", reused ") + it.reusedTokens + tr("，实际解码 ", ", decoded ") + it.promptTokens +
+                            (if (it.trimmedMessages > 0) tr("；因超出上下文丢掉了 ", "; dropped ") + it.trimmedMessages + tr(" 条最旧消息", " oldest messages") else "") +
+                            tr("；KV 占用约 ", "; KV ≈ ") + (it.kvBytesEstimate / 1048576) + " MB（" + tr("估算", "estimate") + "）",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -1338,8 +1422,8 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean, sources: List<Sear
                             Text(tr("重新生成", "Regenerate"), style = MaterialTheme.typography.labelMedium)
                         }
                         val st = msg.stats.split("|")
-                        if (st.size == 2) Text(
-                            tr("首字 ", "TTFT ") + st[0] + (if (st[1] != "-") " · " + st[1] + tr(" 字/秒", " chars/s") else ""),
+                        if (st.size >= 2) Text(
+                            (if (st.size >= 3) st[2] else tr("首字 ", "TTFT ") + st[0] + (if (st[1] != "-") " · " + st[1] + tr(" 字/秒", " chars/s") else "")),
                             style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp)
                         )
                     }
@@ -1647,6 +1731,10 @@ private fun LlamaAdvancedCard() {
     var repack by remember { mutableStateOf(LlmPrefs.repack(context)) }
     var topK by remember { mutableStateOf(LlmPrefs.topK(context)) }
     var pen by remember { mutableStateOf(LlmPrefs.repeatPenalty(context)) }
+    var kvq by remember { mutableStateOf(LlmPrefs.kvQuant(context)) }
+    var minP by remember { mutableStateOf(LlmPrefs.minP(context)) }
+    var idle by remember { mutableStateOf(LlmPrefs.idleUnloadMin(context)) }
+    var monitor by remember { mutableStateOf(LlmPrefs.showMonitor(context)) }
     @Composable fun SwitchRow(title: String, sub: String, v: Boolean, on: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1675,6 +1763,27 @@ private fun LlamaAdvancedCard() {
             options = listOf(20 to "20", 40 to "40", 64 to "64", 100 to "100"),
             selected = topK, onSelect = { topK = it; edit { putInt("top_k", it) } }
         )
+        Text("Min-P", style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(0f to tr("关", "Off"), 0.05f to "0.05", 0.1f to "0.1"),
+            selected = minP, onSelect = { minP = it; edit { putFloat("min_p", it) } }
+        )
+        Text(tr("KV 缓存量化", "KV cache quantization"), style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(0 to "F16", 1 to "Q8_0", 2 to "Q4_0"),
+            selected = kvq, onSelect = { kvq = it; edit { putInt("kv_quant", it) } }
+        )
+        Text(
+            tr("省内存、能放更长上下文。只在 CPU / Vulkan 后端生效，OpenCL 和 NPU 会自动用 F16；设备或模型不兼容时也会自动退回 F16。",
+                "Saves memory for longer contexts. Works on CPU / Vulkan only; OpenCL and NPU use F16, and an incompatible device or model falls back to F16 automatically."),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(tr("闲置自动卸载模型", "Unload model when idle"), style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(0 to tr("关", "Off"), 5 to tr("5 分钟", "5 min"), 10 to tr("10 分钟", "10 min"), 30 to tr("30 分钟", "30 min")),
+            selected = idle, onSelect = { idle = it; edit { putInt("idle_unload_min", it) } }
+        )
+        SwitchRow(tr("显示推理监控", "Show inference monitor"), tr("在对话页顶部显示提示词处理 / 生成速度、KV 缓存和内存占用", "Shows prompt / generation speed, KV cache and RAM at the top of the chat"), monitor) { monitor = it; edit { putBoolean("show_monitor", it) } }
         Text(
             tr("以上设置在下次加载本地模型时生效；不确定就保持默认。", "These apply the next time a local model is loaded; keep the defaults if unsure."),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant

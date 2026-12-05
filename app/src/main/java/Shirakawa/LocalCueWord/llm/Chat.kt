@@ -71,6 +71,9 @@ interface LlmEngine {
     ): Result<Unit>
 
     fun unload()
+
+    /** 最近一次生成的性能摘要（本地引擎提供，如“提示 12.3 t/s · 生成 8.1 t/s”），没有就返回 null。 */
+    fun runSummary(): String? = null
 }
 
 /** 还没有集成推理库时使用的占位引擎。 */
@@ -258,7 +261,7 @@ class ChatController(
                     } else {
                         updateAssistant(curId, text, isError = false, generating = false)
                         val end = System.currentTimeMillis()
-                        if (text.isNotBlank() && tFirst > 0L) setStats(curId, formatStats(tFirst - t0, end - tFirst, text.length))
+                        if (text.isNotBlank() && tFirst > 0L) setStats(curId, formatStats(tFirst - t0, end - tFirst, text.length) + (engine.runSummary()?.let { "|$it" } ?: ""))
                     }
                     break
                 }

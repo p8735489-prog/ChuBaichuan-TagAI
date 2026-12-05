@@ -690,6 +690,11 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(createLocalizedContext(newBase, normalizeLanguageOption(option)))
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ChatSession.onTrimMemory(level)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashLogger(applicationContext)
         super.onCreate(savedInstanceState)

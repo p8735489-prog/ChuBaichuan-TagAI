@@ -15,8 +15,8 @@ android {
         applicationId = "Shirakawa.LocalCueWord"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30800000
-        versionName = "3.8.0"
+        versionCode = 30904000
+        versionName = "3.9.4"
 
         // 本地推理引擎（llama.cpp）只编 arm64：手机基本都是它；其它 ABI 上引擎会显示“不可用”，其余功能不受影响。
         externalNativeBuild {
