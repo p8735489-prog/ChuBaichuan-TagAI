@@ -100,6 +100,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import Shirakawa.LocalCueWord.llm.I18n
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -3311,14 +3315,6 @@ fun TaggerScreen(
             ) { tab ->
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (tab == 0) {
-            HomeQuickActions(
-                onChat = { selectedMainTab = 4 },
-                onModels = {
-                    ChatSession.modelSection = 1
-                    selectedMainTab = 2
-                }
-            )
-            // Image preview — big, rounded, Pixel-style surface
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3430,350 +3426,6 @@ fun TaggerScreen(
                 ExperienceCard(
                     state = experienceState
                 )
-            }
-
-            // ---- 工作流 · 模型搭配（与识别合并）----
-            Card(
-                shape = RoundedCornerShape(26.dp),
-                colors = themedCardColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .softEnter(2)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    // 可折叠头部
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable { workflowExpanded = !workflowExpanded },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Filled.AccountTree,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                stringResource(R.string.workflow_model_pairing_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (precisionMode)
-                                    MaterialTheme.colorScheme.primaryContainer
-                                else
-                                    MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    if (precisionMode) stringResource(R.string.settings_precision_mode_precise) else stringResource(R.string.settings_precision_mode_normal),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (precisionMode)
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.Filled.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.graphicsLayer {
-                                    rotationZ = if (workflowExpanded) 180f else 0f
-                                }
-                            )
-                        }
-                    }
-
-                    // 展开内容
-                    AnimatedVisibility(
-                        visible = workflowExpanded,
-                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(top = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            // 标签模型选择
-                            Text(
-                                stringResource(R.string.workflow_tag_model_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (installedTaggerEntries.isEmpty()) {
-                                Text(
-                                    stringResource(R.string.workflow_tag_model_empty),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    installedTaggerEntries.forEach { entry ->
-                                        FilterChip(
-                                            selected = entry.id == selectedAiModelId,
-                                            onClick = { selectAiModelFromUi(entry.id) },
-                                            shape = RoundedCornerShape(24.dp),
-                                            elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
-                                            label = {
-                                                Text(
-                                                    entry.name,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                            // 检测模型选择（仅精准模式下显示）
-                            if (precisionMode) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                Text(
-                                    stringResource(R.string.workflow_detection_model_label),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (installedDetectionEntries.isEmpty()) {
-                                    Text(
-                                        stringResource(R.string.workflow_detection_model_empty),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        installedDetectionEntries.forEach { entry ->
-                                            FilterChip(
-                                                selected = detModelName == "${entry.repoName}.onnx",
-                                                onClick = {
-                                                    onSelectDetModel("${entry.repoName}.onnx")
-                                                    onSelectDetectionModel(entry.id)
-                                                },
-                                                shape = RoundedCornerShape(24.dp),
-                                                elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
-                                                label = {
-                                                    Text(
-                                                        entry.name,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 分割模型选择（仅精准模式下显示）
-                            if (precisionMode) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                Text(
-                                    stringResource(R.string.workflow_seg_model_label),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (installedSegEntries.isEmpty()) {
-                                    Text(
-                                        stringResource(R.string.workflow_seg_model_empty),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        installedSegEntries.forEach { entry ->
-                                            FilterChip(
-                                                selected = segModelName == "${entry.repoName}.onnx",
-                                                onClick = {
-                                                    onSelectSegModel("${entry.repoName}.onnx")
-                                                },
-                                                shape = RoundedCornerShape(24.dp),
-                                                elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
-                                                label = {
-                                                    Text(
-                                                        entry.name,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 检测模型状态（仅在精准模式下显示）
-                            if (precisionMode) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                Text(
-                                    stringResource(R.string.workflow_detection_model_label),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (installedDetectionEntries.isEmpty()) {
-                                    Text(
-                                        stringResource(R.string.workflow_detection_model_empty),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else {
-                                    // 只显示当前选中的检测模型，不显示全部列表
-                                    val currentDetModel = installedDetectionEntries.find { it.id == selectedDetectionModelId }
-                                    Text(
-                                        stringResource(
-                                            R.string.workflow_det_model_status_format,
-                                            currentDetModel?.name ?: installedDetectionEntries.first().name,
-                                            currentDetModel?.version ?: installedDetectionEntries.first().version,
-                                            currentDetModel?.sizeLabel ?: installedDetectionEntries.first().sizeLabel,
-                                            installedDetectionEntries.size
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            // 分割模型状态（仅在精准模式下显示）
-                            if (precisionMode) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                Text(
-                                    stringResource(R.string.workflow_seg_model_label),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (installedSegEntries.isEmpty()) {
-                                    Text(
-                                        stringResource(R.string.workflow_seg_model_empty),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else {
-                                    val currentSegModel = installedSegEntries.find {
-                                        segModelName == "${it.repoName}.onnx"
-                                    }
-                                    val segLoadedText = stringResource(if (segReady) R.string.model_status_loaded else R.string.model_status_not_loaded)
-                                    Text(
-                                        stringResource(
-                                            R.string.workflow_seg_model_status_format,
-                                            currentSegModel?.name ?: installedSegEntries.first().name,
-                                            segLoadedText,
-                                            installedSegEntries.size
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (segReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                            val currentWorkflow = wfEngine.builtInWorkflows.find {
-                                it.id == selectedWorkflowId
-                            } ?: wfEngine.builtInWorkflows.first()
-                            Text(
-                                stringResource(R.string.workflow_steps_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            // 工作流预设选择
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                wfEngine.builtInWorkflows.forEach { wf ->
-                                    FilterChip(
-                                        selected = wf.id == selectedWorkflowId,
-                                        onClick = {
-                                            val isPrecisionWf = wf.id == "preset_precision"
-                                            if (isPrecisionWf && !precisionMode && !precisionModeNoticeShown) {
-                                                // 需要弹窗确认：此时不能先改 selectedWorkflowId，
-                                                // 否则用户拒绝后界面停留在精准模式选项上（选中态与实际模式不一致）。
-                                                showPrecisionModeNotice = true
-                                            } else {
-                                                selectedWorkflowId = wf.id
-                                                // 同步精准模式状态：选择精准模式流程时开启精准模式
-                                                if (isPrecisionWf != precisionMode) {
-                                                    onPrecisionModeChange(isPrecisionWf)
-                                                }
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(24.dp),
-                                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
-                                        label = {
-                                            Text(
-                                                when (wf.id) {
-                                                    "preset_normal" -> stringResource(R.string.workflow_preset_normal)
-                                                    "preset_precision" -> stringResource(R.string.workflow_name_precision_seg)
-                                                    else -> wf.name
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                            // 步骤展示（使用 FlowRow 自动换行，避免文字截断）
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                currentWorkflow.steps.forEachIndexed { idx, step ->
-                                    if (idx > 0) {
-                                        Text(
-                                            "→",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        when (step.type) {
-                                            StepType.INPUT -> stringResource(R.string.workflow_step_input)
-                                            StepType.CROP_PERSON -> stringResource(R.string.workflow_step_crop_person)
-                                            StepType.DETECT -> stringResource(R.string.workflow_step_detect)
-                                            StepType.SEGMENT -> stringResource(R.string.workflow_step_segment)
-                                            StepType.TAG -> stringResource(R.string.workflow_step_tag)
-                                            StepType.TRANSLATE -> stringResource(R.string.workflow_step_translate)
-                                            StepType.OUTPUT -> stringResource(R.string.workflow_step_output)
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             Card(
@@ -4254,6 +3906,358 @@ fun TaggerScreen(
                     onCopySingleTranslation = { translation -> copyTextToClipboard(context, translation, "tag_translation") }
                 )
             }
+            // ---- 工作流 · 模型搭配（与识别合并）----
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                colors = themedCardColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .softEnter(2)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    // 可折叠头部
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable { workflowExpanded = !workflowExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.AccountTree,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.workflow_model_pairing_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (precisionMode)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                else
+                                    MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    if (precisionMode) stringResource(R.string.settings_precision_mode_precise) else stringResource(R.string.settings_precision_mode_normal),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (precisionMode)
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    else
+                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Filled.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.graphicsLayer {
+                                    rotationZ = if (workflowExpanded) 180f else 0f
+                                }
+                            )
+                        }
+                    }
+
+                    // 展开内容
+                    AnimatedVisibility(
+                        visible = workflowExpanded,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            // 标签模型选择
+                            Text(
+                                stringResource(R.string.workflow_tag_model_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (installedTaggerEntries.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.workflow_tag_model_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    installedTaggerEntries.forEach { entry ->
+                                        FilterChip(
+                                            selected = entry.id == selectedAiModelId,
+                                            onClick = { selectAiModelFromUi(entry.id) },
+                                            shape = RoundedCornerShape(24.dp),
+                                            elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
+                                            label = {
+                                                Text(
+                                                    entry.name,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                            // 检测模型选择（仅精准模式下显示）
+                            if (precisionMode) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                Text(
+                                    stringResource(R.string.workflow_detection_model_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (installedDetectionEntries.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.workflow_detection_model_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        installedDetectionEntries.forEach { entry ->
+                                            FilterChip(
+                                                selected = detModelName == "${entry.repoName}.onnx",
+                                                onClick = {
+                                                    onSelectDetModel("${entry.repoName}.onnx")
+                                                    onSelectDetectionModel(entry.id)
+                                                },
+                                                shape = RoundedCornerShape(24.dp),
+                                                elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
+                                                label = {
+                                                    Text(
+                                                        entry.name,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 分割模型选择（仅精准模式下显示）
+                            if (precisionMode) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                Text(
+                                    stringResource(R.string.workflow_seg_model_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (installedSegEntries.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.workflow_seg_model_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        installedSegEntries.forEach { entry ->
+                                            FilterChip(
+                                                selected = segModelName == "${entry.repoName}.onnx",
+                                                onClick = {
+                                                    onSelectSegModel("${entry.repoName}.onnx")
+                                                },
+                                                shape = RoundedCornerShape(24.dp),
+                                                elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
+                                                label = {
+                                                    Text(
+                                                        entry.name,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 检测模型状态（仅在精准模式下显示）
+                            if (precisionMode) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                Text(
+                                    stringResource(R.string.workflow_detection_model_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (installedDetectionEntries.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.workflow_detection_model_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    // 只显示当前选中的检测模型，不显示全部列表
+                                    val currentDetModel = installedDetectionEntries.find { it.id == selectedDetectionModelId }
+                                    Text(
+                                        stringResource(
+                                            R.string.workflow_det_model_status_format,
+                                            currentDetModel?.name ?: installedDetectionEntries.first().name,
+                                            currentDetModel?.version ?: installedDetectionEntries.first().version,
+                                            currentDetModel?.sizeLabel ?: installedDetectionEntries.first().sizeLabel,
+                                            installedDetectionEntries.size
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // 分割模型状态（仅在精准模式下显示）
+                            if (precisionMode) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                Text(
+                                    stringResource(R.string.workflow_seg_model_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (installedSegEntries.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.workflow_seg_model_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    val currentSegModel = installedSegEntries.find {
+                                        segModelName == "${it.repoName}.onnx"
+                                    }
+                                    val segLoadedText = stringResource(if (segReady) R.string.model_status_loaded else R.string.model_status_not_loaded)
+                                    Text(
+                                        stringResource(
+                                            R.string.workflow_seg_model_status_format,
+                                            currentSegModel?.name ?: installedSegEntries.first().name,
+                                            segLoadedText,
+                                            installedSegEntries.size
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (segReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            val currentWorkflow = wfEngine.builtInWorkflows.find {
+                                it.id == selectedWorkflowId
+                            } ?: wfEngine.builtInWorkflows.first()
+                            Text(
+                                stringResource(R.string.workflow_steps_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            // 工作流预设选择
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                wfEngine.builtInWorkflows.forEach { wf ->
+                                    FilterChip(
+                                        selected = wf.id == selectedWorkflowId,
+                                        onClick = {
+                                            val isPrecisionWf = wf.id == "preset_precision"
+                                            if (isPrecisionWf && !precisionMode && !precisionModeNoticeShown) {
+                                                // 需要弹窗确认：此时不能先改 selectedWorkflowId，
+                                                // 否则用户拒绝后界面停留在精准模式选项上（选中态与实际模式不一致）。
+                                                showPrecisionModeNotice = true
+                                            } else {
+                                                selectedWorkflowId = wf.id
+                                                // 同步精准模式状态：选择精准模式流程时开启精准模式
+                                                if (isPrecisionWf != precisionMode) {
+                                                    onPrecisionModeChange(isPrecisionWf)
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(24.dp),
+                                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp),
+                                        label = {
+                                            Text(
+                                                when (wf.id) {
+                                                    "preset_normal" -> stringResource(R.string.workflow_preset_normal)
+                                                    "preset_precision" -> stringResource(R.string.workflow_name_precision_seg)
+                                                    else -> wf.name
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            // 步骤展示（使用 FlowRow 自动换行，避免文字截断）
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                currentWorkflow.steps.forEachIndexed { idx, step ->
+                                    if (idx > 0) {
+                                        Text(
+                                            "→",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        when (step.type) {
+                                            StepType.INPUT -> stringResource(R.string.workflow_step_input)
+                                            StepType.CROP_PERSON -> stringResource(R.string.workflow_step_crop_person)
+                                            StepType.DETECT -> stringResource(R.string.workflow_step_detect)
+                                            StepType.SEGMENT -> stringResource(R.string.workflow_step_segment)
+                                            StepType.TAG -> stringResource(R.string.workflow_step_tag)
+                                            StepType.TRANSLATE -> stringResource(R.string.workflow_step_translate)
+                                            StepType.OUTPUT -> stringResource(R.string.workflow_step_output)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HomeQuickActions(
+                onChat = { selectedMainTab = 4 },
+                onModels = {
+                    ChatSession.modelSection = 1
+                    selectedMainTab = 2
+                }
+            )
+            // Image preview — big, rounded, Pixel-style surface
             }
 
             // 分享入口单独占满原双按钮区域；复制tag只保留在自动提示词卡片底部。
@@ -8252,7 +8256,24 @@ fun SettingsPage(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AppearanceSettingsCard(
+        // 新排布：顶部用分类标签切换，一次只显示一类，不再是一条长长的卡片流
+        var settingsCat by rememberSaveable { mutableIntStateOf(0) }
+        val catLabels = listOf(
+            Triple(0, I18n.pick("外观与语言", "Look & language"), Icons.Filled.Palette),
+            Triple(1, I18n.pick("识别与性能", "Tagging & speed"), Icons.Filled.Tune),
+            Triple(2, I18n.pick("连接与数据", "Connect & data"), Icons.Filled.Storage)
+        )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            catLabels.forEach { (idx, label, icon) ->
+                FilterChip(
+                    selected = settingsCat == idx,
+                    onClick = { settingsCat = idx },
+                    label = { Text(label) },
+                    leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) }
+                )
+            }
+        }
+        if (settingsCat == 0) AppearanceSettingsCard(
             useDynamicColor = useDynamicColor,
             themeStyle = themeStyle,
             monetPalette = monetPalette,
@@ -8277,11 +8298,11 @@ fun SettingsPage(
             onHeroSubtitleFontSizeChange = onHeroSubtitleFontSizeChange,
             onDarkModeChange = onDarkModeChange
         )
-        LanguageSettingsCard(
+        if (settingsCat == 0) LanguageSettingsCard(
             languageOption = languageOption,
             onLanguageChange = onLanguageChange
         )
-        FeatureSettingsCard(
+        if (settingsCat == 1) FeatureSettingsCard(
             experienceEnabled = experienceEnabled,
             confirmSaveDelete = confirmSaveDelete,
             promptTagLimit = promptTagLimit,
@@ -8302,11 +8323,13 @@ fun SettingsPage(
             selectedDetModelName = selectedDetModelName,
             selectedSegModelName = selectedSegModelName
         )
+        if (settingsCat == 2) {
         LanApiSettingsCard()
         BackupSettingsCard()
         FileManagerEntryCard(
             onOpenFileManager = onOpenFileManager
         )
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package Shirakawa.LocalCueWord
 
@@ -60,6 +60,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -798,43 +800,20 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             "api" -> tr("OpenAI 兼容接口", "OpenAI-compatible API")
             else -> ""
         }
-        // 沉浸式顶栏：没有大标题，状态胶囊 + 清空 + 设置并成一行，把空间留给对话
+        // 新顶栏：左边是"对话 + 运行位置"两行标题，右边三个图标；模型选择与联网开关移到底部输入卡片里
         Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 4.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val pillLabel = when (mode) {
-                "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
-                else -> state.loadedModelName ?: tr("配置 API", "Set up API")
+            Column(Modifier.weight(1f)) {
+                Text(chatTabLabel(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).clickable(enabled = !state.isGenerating) { showSwitcher = true }
-            ) {
-                Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(pillLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Icons.Filled.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
-            }
-            var webOn by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
-            IconButton(onClick = { webOn = !webOn; LlmPrefs.setSearchEnabled(context, webOn) }) {
-                Icon(Icons.Filled.Public, contentDescription = tr("联网搜索", "Web search"),
-                    tint = if (webOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { showHistory = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
-                Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(tr("历史", "History"), style = MaterialTheme.typography.labelLarge)
-            }
-            IconButton(onClick = { ChatSession.newChat(controller) }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
+            FilledTonalIconButton(onClick = { showHistory = true }) { Icon(Icons.Filled.History, contentDescription = tr("历史", "History")) }
+            FilledTonalIconButton(onClick = { ChatSession.newChat(controller) }, enabled = !state.isGenerating && state.messages.isNotEmpty()) {
                 Icon(Icons.Filled.Add, contentDescription = tr("新对话", "New chat"))
             }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Filled.Settings, contentDescription = tr("设置", "Settings"))
-            }
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = tr("设置", "Settings")) }
         }
 
         if (mode == "gguf" && state.loadedModelName != null && LlmPrefs.showMonitor(context)) ChatMonitorBar(generating = state.isGenerating)
@@ -935,55 +914,76 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             )
         }
         val canSend = (input.isNotBlank() || ChatSession.pendingImage != null) && !state.isLoadingModel && state.loadedModelName != null
-        Row(
+        val pillLabel = when (mode) {
+            "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
+            else -> state.loadedModelName ?: tr("配置 API", "Set up API")
+        }
+        var webOn by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
+        // 输入卡片：上面输入文字，下面一排工具（相册 · 模型名 · 联网）+ 右侧发送
+        Surface(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp)
         ) {
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp)
-            ) {
-                Row(Modifier.padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 140.dp).padding(end = 8.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 5,
+                    decorationBox = { inner ->
+                        Box {
+                            if (input.isEmpty()) Text(tr("给 ", "Message ") + pillLabel + tr(" 发消息", ""), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            inner()
+                        }
+                    }
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        enabled = !state.isGenerating
+                        enabled = !state.isGenerating, modifier = Modifier.size(40.dp)
                     ) { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image")) }
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f).heightIn(max = 140.dp).padding(vertical = 14.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 5,
-                        decorationBox = { inner ->
-                            Box {
-                                if (input.isEmpty()) Text(tr("发消息", "Message"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                inner()
+                    // 当前 AI 模型名：点开切换
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                        modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).clickable(enabled = !state.isGenerating) { showSwitcher = true }
+                    ) {
+                        Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (state.isLoadingModel) CircularProgressIndicator(Modifier.size(12.dp).padding(end = 0.dp), strokeWidth = 2.dp)
+                            Text(pillLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = if (state.isLoadingModel) 6.dp else 0.dp))
+                            Icon(Icons.Filled.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                    }
+                    FilterChip(
+                        selected = webOn,
+                        onClick = { webOn = !webOn; LlmPrefs.setSearchEnabled(context, webOn) },
+                        label = { Text(tr("联网", "Web")) },
+                        leadingIcon = { Icon(Icons.Filled.Public, null, Modifier.size(16.dp)) }
+                    )
+                    Spacer(Modifier.weight(1f))
+                    ChatSendButton(
+                        isActionable = state.isGenerating || canSend,
+                        isBusy = state.isLoadingModel,
+                        showStop = state.isGenerating,
+                        onClick = {
+                            if (state.isGenerating) {
+                                controller.stop()
+                            } else {
+                                val hasImage = ChatSession.pendingImage != null
+                                if (hasImage && ChatSession.apiHasVision(context)) {
+                                    askImageFor = input
+                                } else if (hasImage || input.isNotBlank()) {
+                                    ChatSession.sendWithImage(context, input)
+                                    input = ""
+                                }
                             }
                         }
                     )
                 }
             }
-            ChatSendButton(
-                isActionable = state.isGenerating || canSend,
-                isBusy = state.isLoadingModel,
-                showStop = state.isGenerating,
-                onClick = {
-                    if (state.isGenerating) {
-                        controller.stop()
-                    } else {
-                        val hasImage = ChatSession.pendingImage != null
-                        if (hasImage && ChatSession.apiHasVision(context)) {
-                            askImageFor = input
-                        } else if (hasImage || input.isNotBlank()) {
-                            ChatSession.sendWithImage(context, input)
-                            input = ""
-                        }
-                    }
-                }
-            )
         }
     }
 }
