@@ -201,7 +201,7 @@ class WebSearchTool(
     private val count: () -> Int
 ) : AgentTool, HitsProvider {
     override val name = "web_search"
-    override val description = "联网搜索。参数 {\"query\": \"关键词\"}。query 只写你提炼出的关键词（用户说“请搜索白子”，query 就是“白子”），不要照抄整句话；回答里引用搜索结果的地方，在句子后面标注来源编号，如 [1]、[2]（对应返回结果里的 [n]）"
+    override val description = "联网搜索。参数 {\"query\": \"关键词\"}。query 只写你从用户话里提炼出的核心关键词，去掉“请搜索”“帮我查”这类指令性的话，不要照抄整句话；回答里引用搜索结果的地方，在句子后面标注来源编号，如 [1]、[2]（对应返回结果里的 [n]）"
     @Volatile override var lastHits: List<SearchHit> = emptyList()
 
     override fun run(args: Map<String, Any?>): String {

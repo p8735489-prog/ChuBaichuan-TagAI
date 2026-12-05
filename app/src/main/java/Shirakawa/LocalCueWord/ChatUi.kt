@@ -142,7 +142,7 @@ fun chatTabLabel(): String = tr("对话", "Chat")
 /** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
 private fun capabilityNote(tools: List<AgentTool>): String {
     if (tools.isEmpty()) return ""
-    return "\n\n[工具]\n你可以调用下面的工具来控制这个应用。需要时，只输出一行 [[tool: 名字 {JSON参数}]] 然后停止；应用执行后会用 <tool_response> 把结果交给你（那是你自己调用的结果，不是用户说的话），你再据此回答。平时正常聊天，只在用户要求或确实需要时才调用。用户让你搜索时，要先理解他真正想查什么，再把提炼出的关键词作为 query（例如用户说“请搜索白子”，query 就是“白子”，不要把“请搜索”也带上），可以先回一句简短的话再调用。需要给用户看图片时用 image_search，拿到地址后用 Markdown 图片 ![描述](地址) 展示；引用搜索结果时在句子后面标注 [1] 这样的来源编号；识别图片时可以先 list_tagger_models 看有哪些模型，再用 tag_image 指定 model 和 threshold。\n" +
+    return "\n\n[工具]\n你可以调用下面的工具来控制这个应用。需要时，只输出一行 [[tool: 名字 {JSON参数}]] 然后停止；应用执行后会用 <tool_response> 把结果交给你（那是你自己调用的结果，不是用户说的话），你再据此回答。平时正常聊天，只在用户要求或确实需要时才调用。用户让你搜索时，要先理解他真正想查什么，再把提炼出的核心关键词作为 query（去掉“请搜索”“帮我查”这类指令性的话，不要照抄整句），可以先回一句简短的话再调用。需要给用户看图片时用 image_search，拿到地址后用 Markdown 图片 ![描述](地址) 展示；引用搜索结果时在句子后面标注 [1] 这样的来源编号；识别图片时可以先 list_tagger_models 看有哪些模型，再用 tag_image 指定 model 和 threshold。\n" +
         tools.joinToString("\n") { "- ${it.name}：${it.description}" }
 }
 
