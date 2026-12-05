@@ -93,6 +93,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
@@ -841,7 +843,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
-                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating, sources = sourcesById[msg.id].orEmpty(), isLastReply = msg.id == state.messages.lastOrNull { it.role == ChatRole.ASSISTANT && it.kind != ChatKind.TOOL }?.id, onRegenerate = { ChatSession.regenerate(controller) }, onEdit = { m -> ChatSession.rewind(controller, m.id)?.let { input = it.displayText ?: it.content; it.imageUri?.let { u -> ChatSession.pendingImage = android.net.Uri.parse(u) } } }) }
+                        Box((if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()).enterRise()) { ChatBubble(msg, generating = state.isGenerating, sources = sourcesById[msg.id].orEmpty(), isLastReply = msg.id == state.messages.lastOrNull { it.role == ChatRole.ASSISTANT && it.kind != ChatKind.TOOL }?.id, onRegenerate = { ChatSession.regenerate(controller) }, onEdit = { m -> ChatSession.rewind(controller, m.id)?.let { input = it.displayText ?: it.content; it.imageUri?.let { u -> ChatSession.pendingImage = android.net.Uri.parse(u) } } }) }
                     }
                 }
             }
@@ -1382,7 +1384,7 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean, sources: List<Sear
                     }
                 }
                 if (parts.answer.isNotEmpty() || msg.isError || (parts.thinking == null && generating)) {
-                    BubbleCard(if (msg.isError) scheme.errorContainer else scheme.surfaceVariant) {
+                    BubbleCard(if (msg.isError) scheme.errorContainer else androidx.compose.ui.graphics.Color.Transparent, flat = !msg.isError) {
                         val body: @Composable () -> Unit = {
                             val textColor = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
                             // 必须包一层 Column：SelectionContainer 会把多个子项叠在同一位置，文字和图片就会互相盖住
@@ -1481,10 +1483,11 @@ private fun WebImage(url: String, alt: String) {
 private fun BubbleCard(
     color: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier,
+    flat: Boolean = false,
     content: @Composable () -> Unit
 ) {
     Surface(color = color, shape = RoundedCornerShape(24.dp), modifier = modifier.fillMaxWidth()) { // 不对气泡高度做动画：流式输出每个字都会触发，会卡顿且看不到逐字打出
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(horizontal = if (flat) 2.dp else 14.dp, vertical = if (flat) 4.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             content()
         }
     }
@@ -2044,12 +2047,12 @@ private fun LocalModelsCard(hub: GgufHub) {
 @Composable
 fun HomeQuickActions(onChat: () -> Unit, onModels: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilledTonalButton(onClick = onChat, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f)) {
+        FilledTonalButton(onClick = onChat, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f).pressScale()) {
             Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
             Text(tr("对话", "Chat"))
         }
-        FilledTonalButton(onClick = onModels, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f)) {
+        FilledTonalButton(onClick = onModels, shape = RoundedCornerShape(26.dp), modifier = Modifier.weight(1f).pressScale()) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(6.dp))
             Text(tr("下载 GGUF", "Get GGUF"))
@@ -2278,6 +2281,32 @@ private fun PromptEditDialog(initial: PromptPreset, onDismiss: () -> Unit, onSav
  * 顶部渐隐：用遮罩把内容的上边缘淡出到透明（Agora 的做法是白色渐变，这里改成遮罩，
  * 这样不论背景是纯色、渐变还是自定义图片，都不会出现一块“贴纸”）。
  */
+/** 按压回弹：手指按下时轻微缩小，松开用弹簧弹回；不消费事件，不影响原有点击。 */
+internal fun Modifier.pressScale(minScale: Float = 0.96f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) minScale else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f), label = "pressScale"
+    )
+    this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    pressed = e.changes.any { it.pressed }
+                }
+            }
+        }
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** 列表项首次出现：从下方 14dp 淡入上滑。 */
+internal fun Modifier.enterRise(): Modifier = composed {
+    val p = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    this.graphicsLayer { alpha = p.value; translationY = (1f - p.value) * 14.dp.toPx() }
+}
+
 internal fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier =
     this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {

@@ -49,6 +49,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -3306,11 +3308,11 @@ fun TaggerScreen(
             AnimatedContent(
                 targetState = selectedMainTab,
                 transitionSpec = {
-                    // 仅做淡入淡出，不做纵向位移。外层是 verticalScroll（无限高度约束），
-                    // slideIn/slideOutVertically 在过渡期需基于内容高度计算位移，
-                    // 与无限高度 + 双内容并存的测量叠加时可能触发崩溃。纯 fade 最稳。
-                    fadeIn(animationSpec = tween(220)) togetherWith
-                        fadeOut(animationSpec = tween(180))
+                    // 按页签位置决定方向的横向滑动 + 淡入淡出。只做横向位移（基于宽度，宽度是有限的），
+                    // 不做纵向位移：外层是 verticalScroll，高度无限，纵向位移会崩溃。
+                    val dir = if (targetState > initialState) 1 else -1
+                    (fadeIn(tween(240)) + slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { w -> dir * w / 8 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { w -> -dir * w / 10 })
                 },
                 label = "tabContent"
             ) { tab ->
@@ -4418,7 +4420,7 @@ fun TaggerScreen(
                         ) {
                             FilledTonalButton(
                                 shape = RoundedCornerShape(26.dp),
-                                modifier = Modifier.weight(1f).height(92.dp),
+                                modifier = Modifier.weight(1f).height(92.dp).pressScale(),
                                 onClick = { showFavoritesDialog = true }
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4433,7 +4435,7 @@ fun TaggerScreen(
                             }
                             FilledTonalButton(
                                 shape = RoundedCornerShape(26.dp),
-                                modifier = Modifier.weight(1f).height(92.dp),
+                                modifier = Modifier.weight(1f).height(92.dp).pressScale(),
                                 onClick = { showHistoryDialog = true }
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
