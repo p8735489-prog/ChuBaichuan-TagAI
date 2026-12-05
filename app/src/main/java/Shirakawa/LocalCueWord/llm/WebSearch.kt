@@ -171,7 +171,7 @@ class WebSearchTool(
     private val count: () -> Int
 ) : AgentTool, HitsProvider {
     override val name = "web_search"
-    override val description = "联网搜索。参数 {\"query\": \"关键词\"}"
+    override val description = "联网搜索。参数 {\"query\": \"关键词\"}。query 只写你提炼出的关键词（用户说“请搜索白子”，query 就是“白子”），不要照抄整句话；回答里引用搜索结果的地方，在句子后面标注来源编号，如 [1]、[2]（对应返回结果里的 [n]）"
     @Volatile override var lastHits: List<SearchHit> = emptyList()
 
     override fun run(args: Map<String, Any?>): String {
@@ -182,5 +182,42 @@ class WebSearchTool(
         lastHits = hits
         if (hits.isEmpty()) return "没有搜到结果。"
         return WebSearch.toContext(hits)
+    }
+}
+
+
+/** 图片搜索（Bing 图片网页版，免 Key；国内可直接访问 cn.bing.com）。返回图片直链，界面里会直接显示。 */
+object ImageSearch {
+    fun search(q: String, n: Int): List<SearchHit> {
+        val url = "https://cn.bing.com/images/async?q=" + URLEncoder.encode(q, "UTF-8") + "&first=0&count=" + (n * 3).coerceIn(6, 30) + "&mmasync=1&adlt=moderate"
+        val c = URL(url).openConnection() as HttpURLConnection
+        val html = try {
+            c.connectTimeout = 15000; c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            c.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            check(c.responseCode in 200..299) { "图片搜索返回 HTTP ${c.responseCode}" }
+            c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally { c.disconnect() }
+        val text = html.replace("&quot;", "\"").replace("&amp;", "&")
+        val murl = Regex("\"murl\":\"(https?://[^\"]+)\"").findAll(text).map { it.groupValues[1] }.toList()
+        val titles = Regex("\"t\":\"([^\"]*)\"").findAll(text).map { it.groupValues[1] }.toList()
+        val purl = Regex("\"purl\":\"(https?://[^\"]+)\"").findAll(text).map { it.groupValues[1] }.toList()
+        return murl.distinct().take(n).mapIndexed { i, u -> SearchHit(titles.getOrNull(i).orEmpty().ifBlank { q }, u, purl.getOrNull(i).orEmpty()) }
+    }
+}
+
+/** 供 AI 调用的图片搜索：AI 拿到图片地址后，用 Markdown 图片语法发给用户看。 */
+class ImageSearchTool(private val count: () -> Int) : AgentTool, HitsProvider {
+    override val name = "image_search"
+    override val description = "找图片给用户看。参数 {\"query\": \"关键词\"}。拿到结果后，挑 1~4 张，用 Markdown 图片 ![简短描述](图片地址) 放进回答里，用户就能直接看到"
+    @Volatile override var lastHits: List<SearchHit> = emptyList()
+
+    override fun run(args: Map<String, Any?>): String {
+        val q = args["query"].asString()?.trim().orEmpty()
+        require(q.isNotEmpty()) { "缺少 query" }
+        val hits = ImageSearch.search(q, count().coerceIn(3, 8))
+        lastHits = hits
+        if (hits.isEmpty()) return "没有找到图片。"
+        return hits.withIndex().joinToString("\n") { (i, h) -> "[${i + 1}] ${h.title}\n图片地址：${h.url}" }
     }
 }

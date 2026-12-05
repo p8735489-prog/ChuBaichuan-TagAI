@@ -177,7 +177,8 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeSupportsGpu(JNIEnv *, jobject)
 
 JNIEXPORT jlong JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
-        JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jstring device, jboolean vocab_only) {
+        JNIEnv *env, jobject, jstring path, jint n_ctx, jint n_threads, jstring device, jboolean vocab_only,
+        jint gpu_layers, jint load_mode, jint repack) {
     ensure_backend();
     g_last_error.clear();
     g_log_tail.clear();
@@ -194,9 +195,18 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeLoad(
         }
         if (!devs[0]) { set_error("找不到设备：" + want); return 0; }
         mp.devices = devs;
-        mp.n_gpu_layers = 999;
+        mp.n_gpu_layers = gpu_layers >= 0 ? gpu_layers : 999;  // <0 = 自动（全部放到加速设备）
     }
     mp.vocab_only = vocab_only;
+    // 内存加载方式：0 不映射 / 1 mmap / 2 mlock / 3 mmap+mlock；其它（-1）沿用 llama.cpp 默认
+    switch (load_mode) {
+        case 0: mp.load_mode = LLAMA_LOAD_MODE_NONE; break;
+        case 1: mp.load_mode = LLAMA_LOAD_MODE_MMAP; break;
+        case 2: mp.load_mode = LLAMA_LOAD_MODE_MLOCK; break;
+        case 3: mp.load_mode = LLAMA_LOAD_MODE_MMAP_MLOCK; break;
+        default: break;
+    }
+    if (repack >= 0) mp.use_extra_bufts = repack != 0;  // 权重重新打包（CPU 上让量化权重按更快的布局重排）
     llama_model *model = llama_model_load_from_file(jstr(env, path).c_str(), mp);
     if (!model) { 
         set_error(std::string("无法加载模型文件（格式不支持、架构太新或文件已损坏）\n") + g_log_tail);
@@ -259,16 +269,16 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeApplyTemplate(
 }
 
 static jint generate_impl(JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
-                          jfloat temperature, jfloat top_p, jobject callback);
+                          jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback);
 
 // 返回：>=0 生成的 token 数；-1 出错（见 nativeLastError）；-2 提示词超过上下文
 // callback: Kotlin 的 (String) -> Boolean 对象，返回 false 表示停止。
 JNIEXPORT jint JNICALL
 Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
         JNIEnv *env, jobject self, jlong handle, jstring prompt, jint max_tokens,
-        jfloat temperature, jfloat top_p, jobject callback) {
+        jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback) {
     try {
-        return generate_impl(env, handle, prompt, max_tokens, temperature, top_p, callback);
+        return generate_impl(env, handle, prompt, max_tokens, temperature, top_p, top_k, repeat_penalty, callback);
     } catch (const std::exception &e) {
         set_error(std::string("推理出现异常：") + e.what());
         return -1;
@@ -280,7 +290,7 @@ Java_Shirakawa_LocalCueWord_llm_LlamaNative_nativeGenerate(
 
 static jint generate_impl(
         JNIEnv *env, jlong handle, jstring prompt, jint max_tokens,
-        jfloat temperature, jfloat top_p, jobject callback) {
+        jfloat temperature, jfloat top_p, jint top_k, jfloat repeat_penalty, jobject callback) {
     auto *h = (Handle *) (intptr_t) handle;
     g_last_error.clear();
     if (!h || !h->ctx) { set_error("模型尚未加载"); return -1; }
@@ -308,7 +318,9 @@ static jint generate_impl(
     if (temperature <= 0.01f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));  // 先截断候选，小模型更不容易胡言乱语
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k > 0 ? top_k : 40));  // 先截断候选，小模型更不容易胡言乱语
+        if (repeat_penalty > 1.001f)  // 重复惩罚放在 top-k 之后，只扫候选词，不拖慢
+            llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, repeat_penalty, 0.0f, 0.0f));
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
