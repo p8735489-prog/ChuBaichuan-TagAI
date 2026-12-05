@@ -1183,6 +1183,11 @@ private fun ToolCard(msg: ChatMessage) {
     val onC = if (failed) scheme.onErrorContainer else scheme.onSecondaryContainer
     val icon = when (msg.title) { "web_search" -> Icons.Filled.Search; "tag_image" -> Icons.Filled.AutoAwesome; "get_history" -> Icons.Filled.History; else -> Icons.Filled.Build }
     val opensSheet = msg.title == "web_search" && msg.hits.isNotEmpty()
+    // 运行中标题呼吸闪动（类似 RikkaHub 的 shimmer），完成后静止
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "toolPulse").animateFloat(
+        initialValue = 1f, targetValue = 0.45f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(800), androidx.compose.animation.core.RepeatMode.Reverse), label = "a"
+    )
     Surface(color = container, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().animateContentSize()) {
         Column {
             Row(
@@ -1193,11 +1198,23 @@ private fun ToolCard(msg: ChatMessage) {
             ) {
                 if (running) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = onC)
                 else Icon(icon, null, tint = onC, modifier = Modifier.size(18.dp))
-                Text(toolTitle(msg), style = MaterialTheme.typography.labelLarge, color = onC, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(toolTitle(msg), style = MaterialTheme.typography.labelLarge, color = onC, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).graphicsLayer { alpha = if (running) pulse.value else 1f }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!running) Icon(if (opensSheet) Icons.Filled.ChevronRight else Icons.Filled.ExpandMore, null, tint = onC, modifier = Modifier.size(20.dp))
             }
             if (expanded && !running) SelectionContainer {
-                Text(msg.content, style = MaterialTheme.typography.bodySmall, color = onC, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 参数与结果分开显示：先看调用了什么，再看返回了什么
+                    if (msg.toolArgs.isNotBlank() && msg.toolArgs != "{}") {
+                        Text(tr("调用参数", "Arguments"), style = MaterialTheme.typography.labelSmall, color = onC.copy(alpha = 0.7f))
+                        Surface(color = onC.copy(alpha = 0.08f), shape = RoundedCornerShape(12.dp)) {
+                            Text(msg.toolArgs, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = onC, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                        }
+                    }
+                    Text(tr("返回结果", "Result"), style = MaterialTheme.typography.labelSmall, color = onC.copy(alpha = 0.7f))
+                    Surface(color = onC.copy(alpha = 0.08f), shape = RoundedCornerShape(12.dp)) {
+                        Text(msg.content.take(4000), style = MaterialTheme.typography.bodySmall, color = onC, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                    }
+                }
             }
         }
     }
@@ -1221,6 +1238,7 @@ private fun SearchResultsSheet(query: String, hits: List<SearchHit>, onDismiss: 
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { runCatching { uriHandler.openUri(h.url) } }.padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    Text(h.url.substringAfter("://").substringBefore('/').removePrefix("www."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     Text("${i + 1}. ${h.title.ifBlank { h.url }}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(h.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (h.snippet.isNotBlank()) Text(h.snippet, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
@@ -1427,6 +1445,47 @@ private fun BackendCard() {
     var key by remember { mutableStateOf(LlmPrefs.apiKey(context)) }
     var model by remember { mutableStateOf(LlmPrefs.model(context)) }
     var saved by remember { mutableStateOf<String?>(null) }
+    var profiles by remember { mutableStateOf(ApiImport.profiles(context)) }
+    var candidates by remember { mutableStateOf<List<ApiProfile>?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    fun apply(p: ApiProfile) { url = p.baseUrl; key = p.apiKey; if (p.model.isNotBlank()) model = p.model; saved = null }
+
+    val zipPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val list = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)!!.use { ApiImport.fromBackupZip(it) } }.getOrDefault(emptyList())
+            }
+            if (list.isEmpty()) saved = tr("没有在这个备份里找到可导入的接口（支持 Cherry Studio / RikkaHub 的备份 zip）", "No importable endpoints found (Cherry Studio / RikkaHub backup zip supported)")
+            else candidates = list
+        }
+    }
+
+    candidates?.let { list ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { candidates = null },
+            title = { Text(tr("选择要导入的接口", "Choose endpoints to import")) },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(list.size) { i ->
+                        val c = list[i]
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().clickable { apply(c); ApiImport.save(context, c); profiles = ApiImport.profiles(context); candidates = null }) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(c.name, style = MaterialTheme.typography.titleSmall)
+                                Text(c.baseUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (c.model.isNotBlank()) Text(c.model, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { list.forEach { ApiImport.save(context, it) }; profiles = ApiImport.profiles(context); candidates = null; saved = tr("✅ 已全部存为接口方案", "✅ All saved as profiles") }) { Text(tr("全部导入", "Import all")) }
+            },
+            dismissButton = { TextButton(onClick = { candidates = null }) { Text(tr("取消", "Cancel")) } }
+        )
+    }
 
     SectionCard(tr("对话 API 后端", "Chat API backend"), Icons.Filled.Chat) {
         Text(
@@ -1437,6 +1496,28 @@ private fun BackendCard() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (profiles.isNotEmpty()) {
+            Text(tr("已保存的接口方案（点一下切换）", "Saved profiles (tap to switch)"), style = MaterialTheme.typography.labelLarge)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                profiles.forEach { p ->
+                    androidx.compose.material3.InputChip(
+                        selected = p.baseUrl == url.trim() && p.apiKey == key.trim(),
+                        onClick = { apply(p) },
+                        label = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { Icon(Icons.Filled.Close, tr("删除", "Delete"), Modifier.size(16.dp).clickable { ApiImport.delete(context, p); profiles = ApiImport.profiles(context) }) }
+                    )
+                }
+            }
+        }
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            androidx.compose.material3.AssistChip(onClick = {
+                val p = ApiImport.parseSmart(clipboard.getText()?.text.orEmpty())
+                if (p == null) saved = tr("剪贴板里没有认出接口地址。可以复制一段含 https://… 和 sk-… 的文字再试", "No endpoint found in the clipboard. Copy text containing https://… and sk-… and try again")
+                else { apply(p); saved = tr("✅ 已从剪贴板识别，确认后点保存", "✅ Detected from clipboard — check and Save") }
+            }, label = { Text(tr("智能粘贴", "Smart paste")) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(16.dp)) })
+            androidx.compose.material3.AssistChip(onClick = { zipPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                label = { Text(tr("导入 Cherry / RikkaHub 备份", "Import Cherry / RikkaHub backup")) }, leadingIcon = { Icon(Icons.Filled.FileOpen, null, Modifier.size(16.dp)) })
+        }
         OutlinedTextField(
             value = url, onValueChange = { url = it; saved = null }, singleLine = true,
             label = { Text(tr("接口地址", "Base URL")) },
@@ -1454,14 +1535,24 @@ private fun BackendCard() {
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
         )
-        Button(onClick = {
-            LlmPrefs.putString(context, "base_url", url.trim())
-            LlmPrefs.putString(context, "model", model.trim())
-            LlmPrefs.putString(context, "api_key", key.trim())
-            ChatSession.refreshReady(context)
-            saved = if (url.isNotBlank()) tr("✅ 已保存，在【对话】页切到 API 就能用", "✅ Saved. Switch to API in Chat")
-            else tr("已清除后端配置", "Backend cleared")
-        }) { Text(tr("保存", "Save")) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val norm = if (url.isBlank()) "" else ApiImport.normalizeBaseUrl(url)
+                url = norm
+                LlmPrefs.putString(context, "base_url", norm)
+                LlmPrefs.putString(context, "model", model.trim())
+                LlmPrefs.putString(context, "api_key", key.trim())
+                ChatSession.refreshReady(context)
+                saved = if (norm.isNotBlank()) tr("✅ 已保存，在【对话】页切到 API 就能用", "✅ Saved. Switch to API in Chat")
+                else tr("已清除后端配置", "Backend cleared")
+            }) { Text(tr("保存", "Save")) }
+            androidx.compose.material3.OutlinedButton(enabled = url.isNotBlank(), onClick = {
+                val norm = ApiImport.normalizeBaseUrl(url)
+                ApiImport.save(context, ApiProfile(ApiImport.parseSmart(norm)?.name ?: norm.substringAfter("://").substringBefore('/'), norm, key.trim(), model.trim()))
+                profiles = ApiImport.profiles(context)
+                saved = tr("✅ 已存为接口方案", "✅ Saved as a profile")
+            }) { Text(tr("存为方案", "Save as profile")) }
+        }
         saved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Text(
             tr(
