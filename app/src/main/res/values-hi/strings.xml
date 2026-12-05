@@ -314,11 +314,6 @@
     <string name="footer_author">लेखक</string>
     <string name="footer_sponsor">प्रायोजक</string>
     <string name="footer_website">वेबसाइट</string>
-    <string name="author_dialog_title">लेखक वीडियो प्लेटफ़ॉर्म</string>
-    <string name="author_platforms_hint">लेखक के सोशल मीडिया खाते</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">प्रायोजक</string>
     <string name="sponsor_message">यदि यह ऐप आपकी मदद करता है, तो आपके प्रायोजन समर्थन की सराहना की जाती है</string>
     <string name="sponsor_go">अभी प्रायोजित करें</string>

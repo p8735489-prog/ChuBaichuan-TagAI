@@ -335,11 +335,6 @@
     <string name="footer_author">Author</string>
     <string name="footer_sponsor">Sponsor</string>
     <string name="footer_website">Website</string>
-    <string name="author_dialog_title">Author Video Platforms</string>
-    <string name="author_platforms_hint">Author social media accounts</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">Sponsor</string>
     <string name="sponsor_message">If this app helps you, your sponsorship support is appreciated</string>
     <string name="sponsor_go">Sponsor Now</string>

@@ -314,11 +314,6 @@
     <string name="footer_author">Penulis</string>
     <string name="footer_sponsor">Sponsor</string>
     <string name="footer_website">Situs web</string>
-    <string name="author_dialog_title">Platform Video Penulis</string>
-    <string name="author_platforms_hint">Akun media sosial penulis</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">Sponsor</string>
     <string name="sponsor_message">Jika aplikasi ini membantu Anda, dukungan sponsor Anda sangat dihargai</string>
     <string name="sponsor_go">Sponsor Sekarang</string>

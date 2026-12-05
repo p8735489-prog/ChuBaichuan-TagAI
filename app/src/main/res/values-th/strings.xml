@@ -314,11 +314,6 @@
     <string name="footer_author">ผู้เขียน</string>
     <string name="footer_sponsor">สปอนเซอร์</string>
     <string name="footer_website">เว็บไซต์</string>
-    <string name="author_dialog_title">แพลตฟอร์มวิดีโอของผู้เขียน</string>
-    <string name="author_platforms_hint">บัญชีโซเชียลมีเดียของผู้เขียน</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">สปอนเซอร์</string>
     <string name="sponsor_message">หากแอปนี้ช่วยคุณได้ เราขอขอบคุณสำหรับการสนับสนุนของคุณ</string>
     <string name="sponsor_go">สปอนเซอร์เลย</string>

@@ -314,11 +314,6 @@
     <string name="footer_author">Tác giả</string>
     <string name="footer_sponsor">Tài trợ</string>
     <string name="footer_website">Trang web</string>
-    <string name="author_dialog_title">Nền tảng video của tác giả</string>
-    <string name="author_platforms_hint">Tài khoản mạng xã hội của tác giả</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">Tài trợ</string>
     <string name="sponsor_message">Nếu ứng dụng này giúp được bạn, chúng tôi trân trọng sự hỗ trợ tài trợ của bạn</string>
     <string name="sponsor_go">Tài Trợ Ngay</string>

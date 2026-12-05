@@ -314,11 +314,6 @@
     <string name="footer_author">Autor</string>
     <string name="footer_sponsor">Patrocinador</string>
     <string name="footer_website">Site</string>
-    <string name="author_dialog_title">Plataformas de vídeo do autor</string>
-    <string name="author_platforms_hint">Contas de redes sociais do autor</string>
-    <string name="author_douyin">Douyin</string>
-    <string name="author_bilibili">Bilibili</string>
-    <string name="author_kuaishou">Kuaishou</string>
     <string name="sponsor_dialog_title">Patrocínio</string>
     <string name="sponsor_message">Se este aplicativo ajuda você, seu apoio com patrocínio é apreciado</string>
     <string name="sponsor_go">Patrocinar agora</string>

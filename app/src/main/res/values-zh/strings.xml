@@ -383,11 +383,6 @@
     <string name="footer_author">作者</string>
     <string name="footer_sponsor">赞助</string>
     <string name="footer_website">官网</string>
-    <string name="author_dialog_title">作者视频平台</string>
-    <string name="author_platforms_hint">作者的各平台账号</string>
-    <string name="author_douyin">抖音</string>
-    <string name="author_bilibili">哔哩哔哩</string>
-    <string name="author_kuaishou">快手</string>
     <string name="sponsor_dialog_title">赞助作者</string>
     <string name="sponsor_message">如果这个应用对你有帮助，欢迎赞助支持作者继续开发</string>
     <string name="sponsor_go">前往赞助</string>

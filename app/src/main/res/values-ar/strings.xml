@@ -314,11 +314,6 @@
     <string name="footer_author">المؤلف</string>
     <string name="footer_sponsor">الراعي</string>
     <string name="footer_website">الموقع</string>
-    <string name="author_dialog_title">منصات فيديو المؤلف</string>
-    <string name="author_platforms_hint">حسابات وسائل التواصل الاجتماعي للمؤلف</string>
-    <string name="author_douyin">دويتين</string>
-    <string name="author_bilibili">بيليبيلي</string>
-    <string name="author_kuaishou">كوايشو</string>
     <string name="sponsor_dialog_title">الرعاية</string>
     <string name="sponsor_message">إذا ساعدك هذا التطبيق، فإن دعمك برعايتنا موضع تقدير</string>
     <string name="sponsor_go">رعاية الآن</string>

@@ -315,11 +315,6 @@
     <string name="footer_author">作者</string>
     <string name="footer_sponsor">スポンサー</string>
     <string name="footer_website">公式サイト</string>
-    <string name="author_dialog_title">作者動画プラットフォーム</string>
-    <string name="author_platforms_hint">作者のSNSアカウント</string>
-    <string name="author_douyin">抖音</string>
-    <string name="author_bilibili">ビリビリ</string>
-    <string name="author_kuaishou">快手</string>
     <string name="sponsor_dialog_title">スポンサー</string>
     <string name="sponsor_message">このアプリがお役に立てば、作者のスポンサーをお願いします</string>
     <string name="sponsor_go">スポンサーする</string>
