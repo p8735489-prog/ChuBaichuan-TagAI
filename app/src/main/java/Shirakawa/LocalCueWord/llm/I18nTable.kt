@@ -2,6 +2,19 @@ package Shirakawa.LocalCueWord.llm
 
 // 由英文原文索引的译文：[繁体中文, 日语, 韩语, 俄语]。简体中文和英文直接写在调用处。
 internal val I18N_TABLE: Map<String, Array<String>> = mapOf(
+    "Saved profiles (tap to switch)" to arrayOf("已儲存的介面方案（點一下切換）", "保存済みの接続（タップで切替）", "저장된 프로필(탭하여 전환)", "Сохранённые профили (нажмите для переключения)"),
+    "Smart paste" to arrayOf("智慧貼上", "スマート貼り付け", "스마트 붙여넣기", "Умная вставка"),
+    "Import Cherry / RikkaHub backup" to arrayOf("匯入 Cherry / RikkaHub 備份", "Cherry / RikkaHub バックアップを読み込む", "Cherry / RikkaHub 백업 가져오기", "Импорт из Cherry / RikkaHub"),
+    "Save as profile" to arrayOf("存為方案", "プロファイルとして保存", "프로필로 저장", "Сохранить как профиль"),
+    "Choose endpoints to import" to arrayOf("選擇要匯入的介面", "読み込む接続を選択", "가져올 엔드포인트 선택", "Выберите подключения для импорта"),
+    "Import all" to arrayOf("全部匯入", "すべて読み込む", "모두 가져오기", "Импортировать все"),
+    "Arguments" to arrayOf("呼叫參數", "引数", "호출 인자", "Аргументы"),
+    "Result" to arrayOf("返回結果", "結果", "반환 결과", "Результат"),
+    "Backup & restore" to arrayOf("資料備份與還原", "バックアップと復元", "백업 및 복원", "Резервная копия и восстановление"),
+    "Include API keys and secrets" to arrayOf("同時匯出 API Key 等密鑰", "API キーなどの秘密情報も含める", "API 키 등 비밀 정보 포함", "Включить API-ключи и секреты"),
+    "Export" to arrayOf("匯出備份", "書き出し", "내보내기", "Экспорт"),
+    "Import" to arrayOf("匯入還原", "読み込み", "가져오기", "Импорт"),
+    "✅ Backup exported" to arrayOf("✅ 已匯出備份", "✅ バックアップを書き出しました", "✅ 백업을 내보냈습니다", "✅ Резервная копия экспортирована"),
     "Pinned" to arrayOf("置頂", "固定", "고정됨", "Закреплённые"),
     "Today" to arrayOf("今天", "今日", "오늘", "Сегодня"),
     "Yesterday" to arrayOf("昨天", "昨日", "어제", "Вчера"),

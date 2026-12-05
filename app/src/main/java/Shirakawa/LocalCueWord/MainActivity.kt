@@ -8298,6 +8298,7 @@ fun SettingsPage(
             selectedSegModelName = selectedSegModelName
         )
         LanApiSettingsCard()
+        BackupSettingsCard()
         FileManagerEntryCard(
             onOpenFileManager = onOpenFileManager
         )
