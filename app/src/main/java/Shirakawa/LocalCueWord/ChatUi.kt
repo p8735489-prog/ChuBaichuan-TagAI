@@ -1299,11 +1299,14 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean, sources: List<Sear
                     BubbleCard(if (msg.isError) scheme.errorContainer else scheme.surfaceVariant) {
                         val body: @Composable () -> Unit = {
                             val textColor = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
-                            if (parts.answer.isEmpty() && generating) Text("…", color = textColor)
-                            else splitImages(parts.answer).forEach { seg ->
-                                when (seg) {
-                                    is AnswerSeg.Text -> if (seg.s.isNotBlank()) Text(citeStyled(seg.s, sources.size, scheme.primary), color = textColor)
-                                    is AnswerSeg.Img -> WebImage(seg.url, seg.alt)
+                            // 必须包一层 Column：SelectionContainer 会把多个子项叠在同一位置，文字和图片就会互相盖住
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (parts.answer.isEmpty() && generating) Text("…", color = textColor)
+                                else splitImages(parts.answer).forEach { seg ->
+                                    when (seg) {
+                                        is AnswerSeg.Text -> if (seg.s.isNotBlank()) Text(citeStyled(seg.s, sources.size, scheme.primary), color = textColor)
+                                        is AnswerSeg.Img -> WebImage(seg.url, seg.alt)
+                                    }
                                 }
                             }
                         }
