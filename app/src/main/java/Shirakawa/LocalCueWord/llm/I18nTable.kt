@@ -2,6 +2,8 @@ package Shirakawa.LocalCueWord.llm
 
 // 由英文原文索引的译文：[繁体中文, 日语, 韩语, 俄语]。简体中文和英文直接写在调用处。
 internal val I18N_TABLE: Map<String, Array<String>> = mapOf(
+    "Message" to arrayOf("發訊息", "メッセージ", "메시지", "Сообщение"),
+    "Bing needs no API key and works out of the box." to arrayOf("Bing 不需要 API Key，國內可直接使用。", "Bing は API キー不要で、そのまま使えます。", "Bing은 API 키 없이 바로 사용할 수 있습니다.", "Bing не требует API-ключа и работает сразу."),
     "Local inference (advanced)" to arrayOf("本機推理進階設定", "ローカル推論（詳細設定）", "로컬 추론(고급)", "Локальный вывод (дополнительно)"),
     "GPU layers (offloaded to the accelerator)" to arrayOf("GPU 層數（放到加速裝置上的層數）", "GPU レイヤー数（アクセラレータに載せる層）", "GPU 레이어 수(가속기에 올릴 레이어)", "Слои на GPU (на ускорителе)"),
     "Memory-map (mmap)" to arrayOf("記憶體映射 (mmap)", "メモリマップ (mmap)", "메모리 맵 (mmap)", "Отображение в память (mmap)"),
