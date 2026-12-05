@@ -2,6 +2,21 @@ package Shirakawa.LocalCueWord.llm
 
 // 由英文原文索引的译文：[繁体中文, 日语, 韩语, 俄语]。简体中文和英文直接写在调用处。
 internal val I18N_TABLE: Map<String, Array<String>> = mapOf(
+    "Local inference (advanced)" to arrayOf("本機推理進階設定", "ローカル推論（詳細設定）", "로컬 추론(고급)", "Локальный вывод (дополнительно)"),
+    "GPU layers (offloaded to the accelerator)" to arrayOf("GPU 層數（放到加速裝置上的層數）", "GPU レイヤー数（アクセラレータに載せる層）", "GPU 레이어 수(가속기에 올릴 레이어)", "Слои на GPU (на ускорителе)"),
+    "Memory-map (mmap)" to arrayOf("記憶體映射 (mmap)", "メモリマップ (mmap)", "메모리 맵 (mmap)", "Отображение в память (mmap)"),
+    "Reads the model on demand: faster load, less RAM; turn off if a device misbehaves" to arrayOf("按需讀取模型檔，載入更快、省記憶體；個別機型需關閉", "必要な分だけ読み込み、起動が速くメモリも節約。端末で不具合が出る場合はオフに", "필요한 만큼만 읽어 로딩이 빠르고 메모리를 아낍니다. 문제가 있으면 끄세요", "Читает модель по мере необходимости: быстрее загрузка, меньше ОЗУ; при сбоях отключите"),
+    "Lock memory (mlock)" to arrayOf("記憶體鎖定 (mlock)", "メモリロック (mlock)", "메모리 잠금 (mlock)", "Блокировка памяти (mlock)"),
+    "Keeps the model resident for smoother speed; may get the app killed when RAM is tight" to arrayOf("把模型鎖在記憶體裡不被換出，更流暢；記憶體緊張時可能被系統殺掉", "モデルをメモリに固定して滑らかに動作。メモリ不足時はアプリが終了されることも", "모델을 메모리에 고정해 더 부드럽습니다. 메모리가 부족하면 앱이 종료될 수 있습니다", "Модель держится в памяти — плавнее; при нехватке ОЗУ приложение могут закрыть"),
+    "Weight repacking" to arrayOf("啟用權重重新打包", "重みの再パッキングを有効化", "가중치 재패킹 사용", "Перепаковка весов"),
+    "Repacks quantized weights for faster CPU kernels; applies when the model is next loaded" to arrayOf("在 CPU 上把量化權重重排成更快的佈局，通常更快；改動在下次載入模型時生效", "量子化された重みを CPU 向けに再配置して高速化。次回モデル読み込み時に反映", "양자화 가중치를 CPU용으로 재배치해 보통 더 빠릅니다. 다음 모델 로드 시 적용", "Перепаковывает квантованные веса для быстрых ядер CPU; применяется при следующей загрузке"),
+    "Repeat penalty" to arrayOf("重複懲罰", "繰り返しペナルティ", "반복 페널티", "Штраф за повторы"),
+    "Off" to arrayOf("關", "オフ", "끔", "Выкл."),
+    "These apply the next time a local model is loaded; keep the defaults if unsure." to arrayOf("以上設定在下次載入本機模型時生效；不確定就保持預設。", "以上は次回ローカルモデルを読み込むときに反映されます。迷ったら初期値のままで。", "위 설정은 다음에 로컬 모델을 불러올 때 적용됩니다. 잘 모르면 기본값을 유지하세요.", "Изменения применяются при следующей загрузке локальной модели; если не уверены — оставьте по умолчанию."),
+    "Searching images: " to arrayOf("正在搜尋圖片：", "画像を検索中: ", "이미지 검색 중: ", "Поиск изображений: "),
+    "Image search failed" to arrayOf("圖片搜尋失敗", "画像検索に失敗", "이미지 검색 실패", "Ошибка поиска изображений"),
+    "Found " to arrayOf("已找到 ", "見つかりました: ", "찾음 ", "Найдено "),
+    " images" to arrayOf(" 張圖片", " 枚", " 장", " изобр."),
     "Saved profiles (tap to switch)" to arrayOf("已儲存的介面方案（點一下切換）", "保存済みの接続（タップで切替）", "저장된 프로필(탭하여 전환)", "Сохранённые профили (нажмите для переключения)"),
     "Smart paste" to arrayOf("智慧貼上", "スマート貼り付け", "스마트 붙여넣기", "Умная вставка"),
     "Import Cherry / RikkaHub backup" to arrayOf("匯入 Cherry / RikkaHub 備份", "Cherry / RikkaHub バックアップを読み込む", "Cherry / RikkaHub 백업 가져오기", "Импорт из Cherry / RikkaHub"),

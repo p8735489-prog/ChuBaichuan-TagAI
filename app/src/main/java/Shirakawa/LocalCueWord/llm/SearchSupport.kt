@@ -16,6 +16,7 @@ object OfficialSearch {
             "openrouter.ai" in h -> "OpenRouter（:online）"
             "perplexity.ai" in h -> "Perplexity（Sonar 自带搜索）"
             "api.x.ai" in h -> "xAI Grok（Live Search）"
+            "deepseek.com" in h -> "DeepSeek（deepseek_web_search，需 deepseek-flash 等新模型）"
             "openai.com" in h && "search" in m -> "OpenAI（search 模型自带搜索）"
             else -> null
         }
@@ -30,6 +31,8 @@ object OfficialSearch {
             "dashscope" in h || "aliyuncs.com" in h -> "\"enable_search\":true"
             "bigmodel.cn" in h -> "\"tools\":[{\"type\":\"web_search\",\"web_search\":{\"enable\":true}}]"
             "api.x.ai" in h -> "\"search_parameters\":{\"mode\":\"auto\"}"
+            // DeepSeek 官方联网：在 tools 里声明 deepseek_web_search（服务端执行，客户端不用处理）。文档没给 Chat Completions 的写法，失败会自动回退
+            "deepseek.com" in h -> "\"tools\":[{\"type\":\"deepseek_web_search\"},{\"type\":\"deepseek_read_url\"}]"
             else -> null
         }
     }

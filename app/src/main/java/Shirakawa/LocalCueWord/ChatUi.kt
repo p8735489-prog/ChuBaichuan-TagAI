@@ -103,6 +103,7 @@ import Shirakawa.LocalCueWord.llm.MiniJson.asObject
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.core.animateFloat
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -138,14 +139,10 @@ private fun tr(zh: String, en: String): String = I18n.pick(zh, en)
 val ChatTabIcon: ImageVector get() = Icons.Filled.Chat
 fun chatTabLabel(): String = tr("对话", "Chat")
 
-/** 用户明确要求搜索时（“搜一下”“联网查”“search …”），发送前直接先搜；其余情况由 AI 自己判断要不要搜。 */
-private fun wantsSearch(text: String): Boolean =
-    Regex("(搜索|搜一下|搜搜|联网|上网查|查一下|查查|google|search)", RegexOption.IGNORE_CASE).containsMatchIn(text)
-
 /** 告诉模型：当前接入了哪些工具（由应用在发送前自动执行，结果附在用户消息里）。 */
 private fun capabilityNote(tools: List<AgentTool>): String {
     if (tools.isEmpty()) return ""
-    return "\n\n[工具]\n你可以调用下面的工具来控制这个应用。需要时，只输出一行 [[tool: 名字 {JSON参数}]] 然后停止；应用执行后会用 <tool_response> 把结果交给你（那是你自己调用的结果，不是用户说的话），你再据此回答。平时正常聊天，只在用户要求或确实需要时才调用；识别图片时可以先 list_tagger_models 看有哪些模型，再用 tag_image 指定 model 和 threshold。\n" +
+    return "\n\n[工具]\n你可以调用下面的工具来控制这个应用。需要时，只输出一行 [[tool: 名字 {JSON参数}]] 然后停止；应用执行后会用 <tool_response> 把结果交给你（那是你自己调用的结果，不是用户说的话），你再据此回答。平时正常聊天，只在用户要求或确实需要时才调用。用户让你搜索时，要先理解他真正想查什么，再把提炼出的关键词作为 query（例如用户说“请搜索白子”，query 就是“白子”，不要把“请搜索”也带上），可以先回一句简短的话再调用。需要给用户看图片时用 image_search，拿到地址后用 Markdown 图片 ![描述](地址) 展示；引用搜索结果时在句子后面标注 [1] 这样的来源编号；识别图片时可以先 list_tagger_models 看有哪些模型，再用 tag_image 指定 model 和 threshold。\n" +
         tools.joinToString("\n") { "- ${it.name}：${it.description}" }
 }
 
@@ -201,6 +198,20 @@ object LlmPrefs {
     fun contextSize(c: Context): Int = sp(c).getInt("ctx_size", 4096).coerceIn(1024, 32768)
     fun setContextSize(c: Context, v: Int) = sp(c).edit().putInt("ctx_size", v).apply()
     /** 每次发给模型的最近消息条数（API 和本地都生效）。 */
+    // 本地推理高级参数
+    fun gpuLayers(c: Context): Int = sp(c).getInt("gpu_layers", -1)
+    fun mmap(c: Context): Boolean = sp(c).getBoolean("load_mmap", true)
+    fun mlock(c: Context): Boolean = sp(c).getBoolean("load_mlock", false)
+    fun repack(c: Context): Boolean = sp(c).getBoolean("repack", true)
+    fun topK(c: Context): Int = sp(c).getInt("top_k", 40)
+    fun repeatPenalty(c: Context): Float = sp(c).getFloat("repeat_penalty", 1.0f)
+    fun advanced(c: Context) = LlamaAdvanced(
+        gpuLayers = gpuLayers(c),
+        loadMode = (if (mmap(c)) 1 else 0) or (if (mlock(c)) 2 else 0),
+        repack = if (repack(c)) 1 else 0,
+        topK = topK(c), repeatPenalty = repeatPenalty(c)
+    )
+
     fun historyLimit(c: Context): Int = sp(c).getInt("history_limit", 24).coerceIn(2, 200)
     fun setHistoryLimit(c: Context, v: Int) = sp(c).edit().putInt("history_limit", v).apply()
 
@@ -325,7 +336,8 @@ object ChatSession {
         mode = LlmPrefs.mode(app)
         tagTool = TagImageTool(app) { lastImage ?: pendingImage }
         val webTool = WebSearchTool({ LlmPrefs.searchProvider(app) }, { LlmPrefs.searchKey(app, it) }, { LlmPrefs.searchCount(app) })
-        val extra = listOf(ListTaggerModelsTool(app), tagTool!!, HistoryTool(app))
+        val imageTool = ImageSearchTool { LlmPrefs.searchCount(app) }
+        val extra = listOf(ListTaggerModelsTool(app), tagTool!!, HistoryTool(app), imageTool)
         val toolsNow = { buildList<AgentTool> { if (LlmPrefs.searchMode(app) == "api") add(webTool); addAll(extra) } }
         val c = ChatController(
             engineProvider = { if (mode == "api") apiEngine else llama },
@@ -358,9 +370,6 @@ object ChatSession {
         if (uri != null) { lastImage = uri; pendingImage = null }
         val calls = mutableListOf<ToolCall>()
         if (uri != null && imageMode == "tagger") calls += ToolCall("tag_image", "{}")
-        if (LlmPrefs.searchMode(app) == "api" && wantsSearch(text)) {
-            calls += ToolCall("web_search", "{\"query\":${org.json.JSONObject.quote(text)}}")
-        }
         val body = text.ifBlank {
             if (uri == null) text else if (imageMode == "vision") tr("请看这张图", "Please look at this image") else tr("请整理这些标签", "Please tidy these tags")
         }
@@ -377,7 +386,7 @@ object ChatSession {
 
     @Synchronized
     fun llamaEngine(app: Context): LlamaCppEngine =
-        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }, contextSize = { LlmPrefs.contextSize(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
+        llama ?: (LlamaCppEngine(threads = { LlmPrefs.inferThreads() }, device = { LlmPrefs.device(app) }, contextSize = { LlmPrefs.contextSize(app) }, adv = { LlmPrefs.advanced(app) }).also { LlamaNative.libDir = app.applicationInfo.nativeLibraryDir; llama = it })
 
     private fun applyReady(c: ChatController, app: Context) {
         if (mode == "gguf") {
@@ -727,9 +736,14 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
         view.viewTreeObserver.addOnWindowFocusChangeListener(l)
         onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(l) }
     }
+    // 输入框没有焦点时输入法一定不在为它服务：此时不抬高。离开界面（去相册/切应用）时主动取消焦点，
+    // 这样即使系统漏发“输入法已收起”，回来后输入框也不会悬在半空
+    var inputFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { focusManager.clearFocus(); inputFocused = false }
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { androidx.core.view.ViewCompat.requestApplyInsets(view); insetTick++ }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -739,7 +753,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
     val imeShown = remember(insetTick, imePx) {
         androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) ?: (imePx > 0)
     }
-    val imeExtra = if (!imeShown) 0.dp else (with(dens) { imePx.toDp() } - bottomBarHeight).coerceAtLeast(0.dp)
+    val imeExtra = if (!imeShown || !inputFocused) 0.dp else (with(dens) { imePx.toDp() } - bottomBarHeight).coerceAtLeast(0.dp)
 
     Column(modifier = modifier.fillMaxSize().padding(bottom = imeExtra)) {
         // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
@@ -801,6 +815,16 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             if (state.messages.isEmpty()) {
                 ChatEmptyState(mode = mode, onPick = { input = it })
             } else {
+                // 每条回答对应“最近一次联网搜索”的来源，用于把 [1] 这样的角标变成可点的来源
+                val sourcesById = remember(state.messages) {
+                    val map = HashMap<Long, List<SearchHit>>(); var cur = emptyList<SearchHit>()
+                    for (m in state.messages) {
+                        if (m.role == ChatRole.USER) cur = emptyList()
+                        else if (m.kind == ChatKind.TOOL && m.title == "web_search") cur = m.hits
+                        else if (m.kind == ChatKind.TEXT && cur.isNotEmpty()) map[m.id] = cur
+                    }
+                    map
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -808,7 +832,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
-                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating, isLastReply = msg.id == state.messages.lastOrNull { it.role == ChatRole.ASSISTANT && it.kind != ChatKind.TOOL }?.id, onRegenerate = { ChatSession.regenerate(controller) }, onEdit = { m -> ChatSession.rewind(controller, m.id)?.let { input = it.displayText ?: it.content; it.imageUri?.let { u -> ChatSession.pendingImage = android.net.Uri.parse(u) } } }) }
+                        Box(if (state.isGenerating && msg.id == state.messages.lastOrNull()?.id) Modifier else Modifier.animateItem()) { ChatBubble(msg, generating = state.isGenerating, sources = sourcesById[msg.id].orEmpty(), isLastReply = msg.id == state.messages.lastOrNull { it.role == ChatRole.ASSISTANT && it.kind != ChatKind.TOOL }?.id, onRegenerate = { ChatSession.regenerate(controller) }, onEdit = { m -> ChatSession.rewind(controller, m.id)?.let { input = it.displayText ?: it.content; it.imageUri?.let { u -> ChatSession.pendingImage = android.net.Uri.parse(u) } } }) }
                     }
                 }
             }
@@ -906,7 +930,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                     androidx.compose.foundation.text.BasicTextField(
                         value = input,
                         onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth().heightIn(max = inputMaxHeight).padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = inputMaxHeight).onFocusChanged { inputFocused = it.isFocused }.padding(horizontal = 14.dp, vertical = 10.dp),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = 5,
@@ -1167,6 +1191,11 @@ private fun toolTitle(m: ChatMessage): String {
                 else -> tr("已用 ", "Recognized with ") + model + th + tr(" 识别", "")
             }
         }
+        "image_search" -> when {
+            running -> tr("正在搜索图片：", "Searching images: ") + (toolArgOf(m.toolArgs, "query") ?: "")
+            failed -> tr("图片搜索失败", "Image search failed")
+            else -> tr("已找到 ", "Found ") + m.hits.size + tr(" 张图片", " images")
+        }
         "list_tagger_models" -> if (running) tr("正在查看反推模型列表", "Checking tagger models") else tr("已查看反推模型列表", "Checked tagger models")
         "get_history" -> if (running) tr("正在查看识别历史", "Reading recognition history") else tr("已读取识别历史", "Read recognition history")
         else -> (if (running) tr("正在调用 ", "Calling ") else tr("已调用 ", "Called ")) + m.title
@@ -1182,7 +1211,7 @@ private fun ToolCard(msg: ChatMessage) {
     var expanded by remember { mutableStateOf(false) }
     val container = if (failed) scheme.errorContainer else scheme.secondaryContainer
     val onC = if (failed) scheme.onErrorContainer else scheme.onSecondaryContainer
-    val icon = when (msg.title) { "web_search" -> Icons.Filled.Search; "tag_image" -> Icons.Filled.AutoAwesome; "get_history" -> Icons.Filled.History; else -> Icons.Filled.Build }
+    val icon = when (msg.title) { "web_search", "image_search" -> Icons.Filled.Search; "tag_image" -> Icons.Filled.AutoAwesome; "get_history" -> Icons.Filled.History; else -> Icons.Filled.Build }
     val opensSheet = msg.title == "web_search" && msg.hits.isNotEmpty()
     // 运行中标题呼吸闪动（类似 RikkaHub 的 shimmer），完成后静止
     val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "toolPulse").animateFloat(
@@ -1263,7 +1292,7 @@ private fun CopyButton(text: String) {
 }
 
 @Composable
-private fun ChatBubble(msg: ChatMessage, generating: Boolean, isLastReply: Boolean = false, onRegenerate: () -> Unit = {}, onEdit: (ChatMessage) -> Unit = {}) {
+private fun ChatBubble(msg: ChatMessage, generating: Boolean, sources: List<SearchHit> = emptyList(), isLastReply: Boolean = false, onRegenerate: () -> Unit = {}, onEdit: (ChatMessage) -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     when {
         msg.role == ChatRole.USER -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1318,12 +1347,32 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean, isLastReply: Boole
                 if (parts.answer.isNotEmpty() || msg.isError || (parts.thinking == null && generating)) {
                     BubbleCard(if (msg.isError) scheme.errorContainer else scheme.surfaceVariant) {
                         val body: @Composable () -> Unit = {
-                            Text(
-                                text = if (parts.answer.isEmpty() && generating) "…" else parts.answer,
-                                color = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
-                            )
+                            val textColor = if (msg.isError) scheme.onErrorContainer else scheme.onSurface
+                            if (parts.answer.isEmpty() && generating) Text("…", color = textColor)
+                            else splitImages(parts.answer).forEach { seg ->
+                                when (seg) {
+                                    is AnswerSeg.Text -> if (seg.s.isNotBlank()) Text(citeStyled(seg.s, sources.size, scheme.primary), color = textColor)
+                                    is AnswerSeg.Img -> WebImage(seg.url, seg.alt)
+                                }
+                            }
                         }
                         if (generating) body() else SelectionContainer { body() }
+                    }
+                }
+                // 正文里引用到的来源（[1] [2]…）：点一下用浏览器打开
+                if (!msg.isError && sources.isNotEmpty()) {
+                    val cited = Regex("\\[(\\d{1,2})]").findAll(parts.answer).map { it.groupValues[1].toInt() }.filter { it in 1..sources.size }.distinct().sorted().toList()
+                    if (cited.isNotEmpty()) {
+                        val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            cited.forEach { n ->
+                                val h = sources[n - 1]
+                                androidx.compose.material3.AssistChip(
+                                    onClick = { runCatching { uri.openUri(h.url) } },
+                                    label = { Text("$n  " + h.url.substringAfter("://").substringBefore('/').removePrefix("www."), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
                     }
                 }
                 // 一键复制（只复制正文，不含思考过程）
@@ -1344,6 +1393,48 @@ private fun ChatBubble(msg: ChatMessage, generating: Boolean, isLastReply: Boole
             }
         }
     }
+}
+
+private sealed interface AnswerSeg {
+    data class Text(val s: String) : AnswerSeg
+    data class Img(val alt: String, val url: String) : AnswerSeg
+}
+
+private val MD_IMAGE = Regex("!\\[([^\\]]*)]\\((https?://[^)\\s]+)\\)")
+
+/** 把回答按 Markdown 图片 ![描述](地址) 切成“文字 / 图片”。 */
+private fun splitImages(text: String): List<AnswerSeg> {
+    val out = ArrayList<AnswerSeg>(); var last = 0
+    for (m in MD_IMAGE.findAll(text)) {
+        if (m.range.first > last) out += AnswerSeg.Text(text.substring(last, m.range.first).trim('\n'))
+        out += AnswerSeg.Img(m.groupValues[1], m.groupValues[2]); last = m.range.last + 1
+    }
+    if (last < text.length) out += AnswerSeg.Text(text.substring(last).trim('\n'))
+    return out
+}
+
+/** 把 [1] 这样的来源角标显示成醒目的上标。 */
+private fun citeStyled(text: String, max: Int, color: androidx.compose.ui.graphics.Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var last = 0
+        if (max > 0) for (m in Regex("\\[(\\d{1,2})]").findAll(text)) {
+            val n = m.groupValues[1].toInt(); if (n !in 1..max) continue
+            append(text.substring(last, m.range.first))
+            pushStyle(androidx.compose.ui.text.SpanStyle(color = color, fontWeight = FontWeight.Bold, fontSize = androidx.compose.ui.unit.TextUnit(0.75f, androidx.compose.ui.unit.TextUnitType.Em), baselineShift = androidx.compose.ui.text.style.BaselineShift.Superscript))
+            append("[$n]"); pop(); last = m.range.last + 1
+        }
+        append(text.substring(last))
+    }
+
+/** 回答里的网络图片（AI 用图片搜索找来的）。点一下用浏览器打开原图。 */
+@Composable
+private fun WebImage(url: String, alt: String) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    coil.compose.AsyncImage(
+        model = url, contentDescription = alt,
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(16.dp)).clickable { runCatching { uri.openUri(url) } }
+    )
 }
 
 @Composable
@@ -1391,6 +1482,7 @@ fun GgufHubSection() {
         GroupHeader(tr("运行设置", "Runtime"))
         DeviceCard()
         ContextCard()
+        LlamaAdvancedCard()
         ThreadsCard()
         GroupHeader(tr("接口与联网", "API & web"))
         BackendCard()
@@ -1587,6 +1679,51 @@ private fun ContextCard() {
         Text(
             tr("上下文越长，模型能记得越多，但更占内存、也更慢；改动在下次加载本地模型时生效。聊天里的记录超过上限，最早的会先被忘掉。", "A longer context remembers more but uses more memory and is slower; changes apply the next time a local model loads. When the chat exceeds the limit, the oldest messages are dropped first."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun LlamaAdvancedCard() {
+    val context = LocalContext.current
+    fun edit(f: android.content.SharedPreferences.Editor.() -> Unit) = context.getSharedPreferences("llm_prefs", Context.MODE_PRIVATE).edit().apply(f).apply()
+    var gpu by remember { mutableStateOf(LlmPrefs.gpuLayers(context)) }
+    var mmap by remember { mutableStateOf(LlmPrefs.mmap(context)) }
+    var mlock by remember { mutableStateOf(LlmPrefs.mlock(context)) }
+    var repack by remember { mutableStateOf(LlmPrefs.repack(context)) }
+    var topK by remember { mutableStateOf(LlmPrefs.topK(context)) }
+    var pen by remember { mutableStateOf(LlmPrefs.repeatPenalty(context)) }
+    @Composable fun SwitchRow(title: String, sub: String, v: Boolean, on: (Boolean) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(checked = v, onCheckedChange = on)
+        }
+    }
+    SectionCard(tr("本地推理高级设置", "Local inference (advanced)"), Icons.Filled.Memory) {
+        Text(tr("GPU 层数（放到加速设备上的层数）", "GPU layers (offloaded to the accelerator)"), style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(-1 to tr("自动", "Auto"), 0 to "0", 12 to "12", 24 to "24", 99 to tr("全部", "All")),
+            selected = gpu, onSelect = { gpu = it; edit { putInt("gpu_layers", it) } }
+        )
+        SwitchRow(tr("内存映射 (mmap)", "Memory-map (mmap)"), tr("按需读取模型文件，加载更快、省内存；个别机型需关闭", "Reads the model on demand: faster load, less RAM; turn off if a device misbehaves"), mmap) { mmap = it; edit { putBoolean("load_mmap", it) } }
+        SwitchRow(tr("内存锁定 (mlock)", "Lock memory (mlock)"), tr("把模型锁在内存里不被换出，更流畅；内存紧张时可能被系统杀掉", "Keeps the model resident for smoother speed; may get the app killed when RAM is tight"), mlock) { mlock = it; edit { putBoolean("load_mlock", it) } }
+        SwitchRow(tr("启用权重重新打包", "Weight repacking"), tr("CPU 上把量化权重重排成更快的布局，通常更快；改动在下次加载模型时生效", "Repacks quantized weights for faster CPU kernels; applies when the model is next loaded"), repack) { repack = it; edit { putBoolean("repack", it) } }
+        Text(tr("重复惩罚", "Repeat penalty"), style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(1.0f to tr("关", "Off"), 1.05f to "1.05", 1.1f to "1.1", 1.15f to "1.15", 1.2f to "1.2"),
+            selected = pen, onSelect = { pen = it; edit { putFloat("repeat_penalty", it) } }
+        )
+        Text("Top-K", style = MaterialTheme.typography.labelLarge)
+        Segmented(
+            options = listOf(20 to "20", 40 to "40", 64 to "64", 100 to "100"),
+            selected = topK, onSelect = { topK = it; edit { putInt("top_k", it) } }
+        )
+        Text(
+            tr("以上设置在下次加载本地模型时生效；不确定就保持默认。", "These apply the next time a local model is loaded; keep the defaults if unsure."),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

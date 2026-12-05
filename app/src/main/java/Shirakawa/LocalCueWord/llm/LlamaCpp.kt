@@ -52,10 +52,10 @@ object LlamaNative {
     external fun nativeLastError(): String
     external fun nativeSystemInfo(): String
     external fun nativeSupportsGpu(): Boolean
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, device: String, vocabOnly: Boolean): Long
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, device: String, vocabOnly: Boolean, gpuLayers: Int, loadMode: Int, repack: Int): Long
     external fun nativeFree(handle: Long)
     external fun nativeApplyTemplate(handle: Long, roles: Array<String>, contents: Array<String>): String
-    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, temperature: Float, topP: Float, callback: PieceCallback): Int
+    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, temperature: Float, topP: Float, topK: Int, repeatPenalty: Float, callback: PieceCallback): Int
 
     data class NativeDevice(val name: String, val description: String, val type: Int)
 
@@ -87,10 +87,20 @@ object LlamaNative {
  * 真正的本地推理引擎：llama.cpp（CPU，构建时探测到 Vulkan 则带 GPU）。
  * device：auto / cpu / gpu / npu。NPU（高通 Hexagon）需要 Hexagon SDK，这个构建没有，会回落到 GPU 或 CPU。
  */
+/** 本地推理的高级参数。gpuLayers<0 = 自动；loadMode：-1 默认 / 0 不映射 / 1 mmap / 2 mlock / 3 mmap+mlock；repack：-1 默认 / 0 关 / 1 开。 */
+data class LlamaAdvanced(
+    val gpuLayers: Int = -1,
+    val loadMode: Int = -1,
+    val repack: Int = -1,
+    val topK: Int = 40,
+    val repeatPenalty: Float = 1.0f
+)
+
 class LlamaCppEngine(
     private val threads: () -> Int,
     private val device: () -> String,
-    private val contextSize: () -> Int = { 4096 }
+    private val contextSize: () -> Int = { 4096 },
+    private val adv: () -> LlamaAdvanced = { LlamaAdvanced() }
 ) : LlmEngine {
     override val name: String = "llama.cpp"
     override val isAvailable: Boolean get() = LlamaNative.ensureLoaded()
@@ -137,10 +147,10 @@ class LlamaCppEngine(
                 chosen == "GPUOpenCL" -> "GPU (OpenCL)"
                 else -> "GPU (Vulkan)"
             }
-            var h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), chosen ?: "", false)
+            var h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), chosen ?: "", false, adv().gpuLayers, adv().loadMode, adv().repack)
             if (h == 0L && chosen != null) { // 加速设备加载失败（驱动、量化格式不支持很常见）：自动退回 CPU 再试一次
                 val why = LlamaNative.nativeLastError()
-                h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), "", false)
+                h = LlamaNative.nativeLoad(modelFile.absolutePath, contextSize(), threads(), "", false, adv().gpuLayers, adv().loadMode, adv().repack)
                 note = "CPU（${note.substringBefore(' ')} 加载失败，已自动回落${if (why.isNotBlank()) "：$why" else ""}）"
             }
             if (h == 0L) {
@@ -184,7 +194,7 @@ class LlamaCppEngine(
                     return true
                 }
             }
-            val n = LlamaNative.nativeGenerate(h, prompt, params.maxTokens, params.temperature, params.topP, cb)
+            val n = LlamaNative.nativeGenerate(h, prompt, params.maxTokens, params.temperature, params.topP, adv().topK, adv().repeatPenalty, cb)
             return when {
                 n >= 0 -> Result.success(Unit)
                 n == -2 -> Result.failure(IllegalStateException("对话太长，超过了模型的上下文，请清空后重试"))

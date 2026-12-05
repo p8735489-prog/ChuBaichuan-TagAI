@@ -41,23 +41,29 @@ class OpenAiCompatEngine(
         isCancelled: () -> Boolean
     ): Result<Unit> = runCatching {
         val url = chatUrl(baseUrl())
-        val conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 120_000
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "text/event-stream")
-            setRequestProperty("Accept-Encoding", "identity")
-            apiKey().trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("Authorization", "Bearer $it") }
+        // 官方搜索参数各家写法不同；如果服务回 400（不认这些参数），自动去掉后重试一次，不让整个对话失败
+        var withOfficial = officialSearch()
+        var conn: HttpURLConnection
+        while (true) {
+            conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 120_000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("Accept-Encoding", "identity")
+                apiKey().trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("Authorization", "Bearer $it") }
+            }
+            conn.outputStream.use { it.write(buildBody(messages, params, withOfficial).toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code in 200..299) break
+            val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code == 400 && withOfficial) { withOfficial = false; onToken("（这个服务不接受官方搜索参数，本次改为普通回答）\n\n"); continue }
+            throw IOException(describeError(code, err))
         }
         try {
-            conn.outputStream.use { it.write(buildBody(messages, params).toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                throw IOException(describeError(code, err))
-            }
             var thinking = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 while (true) {
@@ -202,8 +208,8 @@ class OpenAiCompatEngine(
         }
     }
 
-    private fun buildBody(messages: List<ChatMessage>, params: GenerationParams): String {
-        if (!officialSearch()) return buildBodyFor(model(), messages, params, imageData)
+    private fun buildBody(messages: List<ChatMessage>, params: GenerationParams, official: Boolean): String {
+        if (!official) return buildBodyFor(model(), messages, params, imageData)
         val base = baseUrl()
         val body = buildBodyFor(OfficialSearch.effectiveModel(base, model()), messages, params, imageData)
         val extra = OfficialSearch.extraBody(base, model()) ?: return body
