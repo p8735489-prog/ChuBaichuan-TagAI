@@ -702,6 +702,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashLogger(applicationContext)
         super.onCreate(savedInstanceState)
+        Shirakawa.LocalCueWord.auth.SecureStore.migrateAll(applicationContext) // 旧版明文密钥改成 Keystore 密文
         // Initialize HuggingFace token manager before model downloads.
         // Fixes gated HF model downloads that previously had no Bearer header.
         HFTokenManagerHolder.instance = HFTokenManager(applicationContext)
@@ -12191,7 +12192,8 @@ private fun openDownloadConnection(url: String, range: String? = null): HttpURLC
         instanceFollowRedirects = false
         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
         // HuggingFace gated models (AnimeTimm DBv4) require Bearer authentication.
-        HFTokenManagerHolder.instance?.authHeader()?.let { setRequestProperty("Authorization", it) }
+        // 令牌只发给 huggingface.co 本站（https），镜像站、CDN、重定向后的任意地址都不带
+        if (url.startsWith("https://huggingface.co/")) HFTokenManagerHolder.instance?.authHeader()?.let { setRequestProperty("Authorization", it) }
         setRequestProperty("Accept", "*/*")
         setRequestProperty("Accept-Encoding", "identity")
         setRequestProperty("Connection", "keep-alive")

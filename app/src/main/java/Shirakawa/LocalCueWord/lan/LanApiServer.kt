@@ -17,8 +17,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 服务端把"打标"能力交给外部实现（由前台服务持有 TaggerEngine）。 */
 interface LanTagProvider {
@@ -36,8 +41,11 @@ data class TagResult(val modelId: String, val tags: List<TaggerEngine.Tag>)
  * - GET  /api/models           列出可用打标模型
  * - POST /api/tag              打标：body 为图片原始字节，或 JSON {"image_base64","model","threshold"}
  *
- * 鉴权：开启局域网访问时，除 health 外都需要 X-Token 请求头（或 ?token=）。
- * 仅本机时不需要口令，因为只绑定 127.0.0.1。
+ * 鉴权：开启局域网访问时，除 health 外都需要 X-Token（或 Authorization: Bearer）请求头；
+ * 不再接受 ?token= 查询参数（会进入各类访问日志 / 浏览器历史）。
+ * 仅本机时不需要口令，只绑定 127.0.0.1，并校验 Host 头，防 DNS 重绑定。
+ * 限制：线程池有界、队列有界、同时连接数有上限、按来源 IP 限频、认证失败会临时封禁、请求头数量与耗时有上限。
+ * 注意：局域网模式是明文 HTTP（没有 TLS），口令可被同一网络里的人嗅探，只应在可信网络使用。
  *
  * 安全：不返回任何 CORS 头，浏览器里的网页无法跨域调用本服务（防止恶意网页扫描本机端口）。
  */
@@ -49,7 +57,30 @@ class LanApiServer(
 ) {
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
-    private val pool: ExecutorService = Executors.newFixedThreadPool(4)
+    // 有界线程池：4 个工作线程 + 8 个排队位，再多就直接回 503，而不是无限堆积
+    private val pool: ExecutorService = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8))
+    private val activeConns = AtomicInteger(0)
+    private class Bucket { var windowStart = 0L; var count = 0; var failCount = 0; var blockedUntil = 0L }
+    private val buckets = ConcurrentHashMap<String, Bucket>()
+
+    /** 按来源 IP 限频：每 10 秒最多 60 次请求；认证连续失败 5 次封禁 60 秒。返回 true 表示放行。 */
+    private fun allowRequest(ip: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (buckets.size > 1024) buckets.entries.removeIf { now - it.value.windowStart > 60_000 && it.value.blockedUntil < now }
+        val b = buckets.getOrPut(ip) { Bucket() }
+        synchronized(b) {
+            if (now < b.blockedUntil) return false
+            if (now - b.windowStart > 10_000) { b.windowStart = now; b.count = 0 }
+            b.count++
+            return b.count <= 60
+        }
+    }
+    private fun recordAuth(ip: String, ok: Boolean) {
+        val b = buckets.getOrPut(ip) { Bucket() }
+        synchronized(b) {
+            if (ok) { b.failCount = 0 } else if (++b.failCount >= 5) { b.blockedUntil = System.currentTimeMillis() + 60_000; b.failCount = 0 }
+        }
+    }
 
     @Volatile
     private var running = false
@@ -85,19 +116,46 @@ class LanApiServer(
             } catch (e: Exception) {
                 break
             }
+            // 同时连接数上限；超出就快速拒绝，不占线程
+            if (activeConns.incrementAndGet() > MAX_CONNECTIONS) {
+                activeConns.decrementAndGet()
+                rejectBusy(socket)
+                continue
+            }
             try {
-                pool.execute { handle(socket) }
+                pool.execute { try { handle(socket) } finally { activeConns.decrementAndGet() } }
+            } catch (e: RejectedExecutionException) {
+                activeConns.decrementAndGet()
+                rejectBusy(socket)
             } catch (e: Exception) {
+                activeConns.decrementAndGet()
                 runCatching { socket.close() }
             }
         }
     }
 
+    private fun rejectBusy(socket: Socket) {
+        runCatching {
+            socket.soTimeout = 1000
+            val body = "{\"error\":\"server busy\"}".toByteArray(Charsets.UTF_8)
+            val o = socket.getOutputStream()
+            o.write("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8))
+            o.write(body); o.flush()
+        }
+        runCatching { socket.close() }
+    }
+
     private fun handle(socket: Socket) {
         socket.use { s ->
             val out = s.getOutputStream()
+            val ip = s.inetAddress?.hostAddress ?: "?"
             try {
+                if (!allowRequest(ip)) {
+                    writeJson(out, 429, error("too many requests"))
+                    return
+                }
                 s.soTimeout = 20_000
+                val deadline = System.currentTimeMillis() + 30_000
                 val input = BufferedInputStream(s.getInputStream())
 
                 val requestLine = readLine(input) ?: return
@@ -111,6 +169,11 @@ class LanApiServer(
 
                 val headers = HashMap<String, String>()
                 while (true) {
+                    // 慢速攻击防护：请求头总耗时、数量都有上限
+                    if (System.currentTimeMillis() > deadline || headers.size >= MAX_HEADERS) {
+                        writeJson(out, 400, error("bad request headers"))
+                        return
+                    }
                     val line = readLine(input) ?: break
                     if (line.isEmpty()) break
                     val idx = line.indexOf(':')
@@ -125,6 +188,14 @@ class LanApiServer(
                     return
                 }
 
+                // 仅本机模式校验 Host：恶意网页通过 DNS 重绑定把域名指向 127.0.0.1 时，Host 不会是本机地址
+                if (!allowLan) {
+                    val host = (headers["host"] ?: "").substringBefore(':').lowercase()
+                    if (host != "127.0.0.1" && host != "localhost" && host != "[::1]") {
+                        writeJson(out, 403, error("forbidden host"))
+                        return
+                    }
+                }
                 val path = target.substringBefore('?')
                 val query = parseQuery(target.substringAfter('?', ""))
 
@@ -141,9 +212,13 @@ class LanApiServer(
                 }
 
                 // 先鉴权再读 body，避免未授权方白白占用内存和线程。
-                if (allowLan && !isAuthorized(headers, query)) {
-                    writeJson(out, 401, error("invalid or missing token (X-Token)"))
-                    return
+                if (allowLan) {
+                    val ok = isAuthorized(headers)
+                    recordAuth(ip, ok)
+                    if (!ok) {
+                        writeJson(out, 401, error("invalid or missing token (X-Token)"))
+                        return
+                    }
                 }
 
                 val chunked = headers["transfer-encoding"]?.lowercase()?.contains("chunked") == true
@@ -177,9 +252,9 @@ class LanApiServer(
         }
     }
 
-    private fun isAuthorized(headers: Map<String, String>, query: Map<String, String>): Boolean {
+    private fun isAuthorized(headers: Map<String, String>): Boolean {
         if (token.isEmpty()) return false
-        val given = headers["x-token"] ?: query["token"] ?: return false
+        val given = headers["x-token"] ?: headers["authorization"]?.takeIf { it.startsWith("Bearer ", true) }?.substring(7)?.trim() ?: return false
         // 常量时间比较，避免通过响应时间猜口令。
         return MessageDigest.isEqual(given.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))
     }
@@ -358,7 +433,10 @@ class LanApiServer(
             204 -> "No Content"
             400 -> "Bad Request"
             401 -> "Unauthorized"
+            403 -> "Forbidden"
             404 -> "Not Found"
+            429 -> "Too Many Requests"
+            503 -> "Service Unavailable"
             413 -> "Payload Too Large"
             500 -> "Internal Server Error"
             else -> "OK"
@@ -376,8 +454,10 @@ class LanApiServer(
 
     companion object {
         private const val TAG = "LanApiServer"
-        private const val MAX_BODY_BYTES = 20 * 1024 * 1024
+        private const val MAX_BODY_BYTES = 12 * 1024 * 1024
         private const val MAX_LINE_BYTES = 8192
+        private const val MAX_HEADERS = 64
+        private const val MAX_CONNECTIONS = 12
         private const val MAX_IMAGE_SIDE = 2048
         private const val DEFAULT_THRESHOLD = 0.35f
     }

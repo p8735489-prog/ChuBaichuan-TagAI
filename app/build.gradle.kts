@@ -41,27 +41,33 @@ android {
         }
     }
 
+    // 签名凭据只从环境变量 / Gradle 属性读取（CI 里来自 GitHub Actions Secrets），源码里不放任何 keystore 或密码。
+    // 没有提供时：release 退回 Android 默认 debug 签名，仅供本地试装，CI 不会把它发布为正式版。
+    val releaseKeystore = (System.getenv("KEYSTORE_FILE") ?: (findProperty("KEYSTORE_FILE") as String?))?.takeIf { it.isNotBlank() }
+    val releaseStorePw = System.getenv("KEYSTORE_PASSWORD") ?: (findProperty("KEYSTORE_PASSWORD") as String?)
+    val releaseAlias = System.getenv("KEY_ALIAS") ?: (findProperty("KEY_ALIAS") as String?)
+    val releaseKeyPw = System.getenv("KEY_PASSWORD") ?: (findProperty("KEY_PASSWORD") as String?)
+    val hasReleaseSigning = releaseKeystore != null && file(releaseKeystore).exists() &&
+        !releaseStorePw.isNullOrBlank() && !releaseAlias.isNullOrBlank() && !releaseKeyPw.isNullOrBlank()
+
     signingConfigs {
-        // 固定 release 签名：不要删除、替换或改成 debug 签名。
-        // 只要平台执行 ./gradlew assembleRelease，release APK 就会使用这个 keystore 签名。
-        create("fixedRelease") {
-            storeFile = file("chubaichuan-fixed-release.keystore")
-            storePassword = "***REMOVED***"
-            keyAlias = "chubaichuan-fixed-release"
-            keyPassword = "***REMOVED***"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystore!!)
+                storePassword = releaseStorePw
+                keyAlias = releaseAlias
+                keyPassword = releaseKeyPw
+            }
         }
     }
 
     buildTypes {
-        debug {
-            // 让 debug 包也使用 release 签名，避免签名不一致导致安装失败
-            signingConfig = signingConfigs.getByName("fixedRelease")
-        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("fixedRelease")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
+    if (!hasReleaseSigning) logger.warn("⚠ 未提供签名密钥 B：release 使用 debug 签名，不可作为正式版发布")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

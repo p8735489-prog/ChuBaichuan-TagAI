@@ -36,7 +36,6 @@ Thumbs.db
 # Secrets
 *.keystore
 !debug.keystore
-!chubaichuan-fixed-release.keystore
 google-services.json
 
 # Local history
@@ -45,3 +44,12 @@ google-services.json
 # CI 生成的预编译 llama.cpp 库（含 NPU / OpenCL），不进仓库
 app/src/main/jniLibs/
 app/src/main/cpp/prebuilt/
+
+# 签名材料：任何 keystore / 密码文件都不许进 Git
+*.keystore
+*.jks
+*.p12
+*.pfx
+keystore.properties
+keystore.b64
+secrets.txt

@@ -5,10 +5,10 @@ import android.content.Context
 class HFTokenStore(context: Context) {
     private val prefs = context.getSharedPreferences("hf_auth", Context.MODE_PRIVATE)
 
-    fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
+    fun getToken(): String? = SecureStore.getSecret(prefs, KEY_TOKEN).ifEmpty { null }
 
     fun saveToken(token: String) {
-        prefs.edit().putString(KEY_TOKEN, token.trim()).apply()
+        SecureStore.putSecret(prefs, KEY_TOKEN, token.trim())
     }
 
     fun clear() {

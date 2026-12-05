@@ -41,6 +41,7 @@ class OpenAiCompatEngine(
         isCancelled: () -> Boolean
     ): Result<Unit> = runCatching {
         val url = chatUrl(baseUrl())
+        NetPolicy.requireSafeApiUrl(url) // 公网必须 https，防止 Key 明文发出
         // 官方搜索参数各家写法不同；如果服务回 400（不认这些参数），自动去掉后重试一次，不让整个对话失败
         var withOfficial = officialSearch()
         var conn: HttpURLConnection
@@ -48,6 +49,7 @@ class OpenAiCompatEngine(
             conn = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 120_000
+                instanceFollowRedirects = false // 不跟随跳转，避免 Key 被带到别的服务器
                 requestMethod = "POST"
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -114,9 +116,11 @@ class OpenAiCompatEngine(
         /** 读取后端有哪些模型（OpenAI 的 /v1/models，Ollama、llama-server、LM Studio 都支持）。在后台线程调用。 */
         fun listModels(baseUrl: String, apiKey: String): Result<List<String>> = runCatching {
             if (baseUrl.isBlank()) throw IOException("还没有填写接口地址")
+            NetPolicy.requireSafeApiUrl(modelsUrl(baseUrl))
             val conn = (URI(modelsUrl(baseUrl)).toURL().openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000
                 readTimeout = 15_000
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
                 apiKey.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("Authorization", "Bearer $it") }
             }

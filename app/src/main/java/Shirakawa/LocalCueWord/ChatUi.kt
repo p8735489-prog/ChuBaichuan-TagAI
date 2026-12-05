@@ -171,7 +171,7 @@ private fun imageToDataUrl(app: Context, uriStr: String): String? = runCatching 
 object LlmPrefs {
     private fun sp(c: Context) = c.getSharedPreferences("llm_prefs", Context.MODE_PRIVATE)
     fun baseUrl(c: Context): String = sp(c).getString("base_url", "") ?: ""
-    fun apiKey(c: Context): String = sp(c).getString("api_key", "") ?: ""
+    fun apiKey(c: Context): String = Shirakawa.LocalCueWord.auth.SecureStore.getSecret(sp(c), "api_key")
     fun model(c: Context): String = sp(c).getString("model", "") ?: ""
 
     /** auto / cpu / gpu / npu */
@@ -241,7 +241,7 @@ object LlmPrefs {
     fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
     fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
     fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "bing") ?: "bing")
-    fun searchKey(c: Context, p: SearchProvider): String = sp(c).getString("search_key_${p.id}", "") ?: ""
+    fun searchKey(c: Context, p: SearchProvider): String = Shirakawa.LocalCueWord.auth.SecureStore.getSecret(sp(c), "search_key_${p.id}")
     /** api = 应用自己调用搜索服务；official = 用 API 模型厂商自带的搜索 */
     fun searchSource(c: Context): String = if (sp(c).getString("search_source", "api") == "official") "official" else "api"
 
@@ -257,7 +257,9 @@ object LlmPrefs {
 
     fun searchCount(c: Context): Int = sp(c).getInt("search_count", 5).coerceIn(1, 10)
 
-    fun putString(c: Context, key: String, value: String) = sp(c).edit().putString(key, value).apply()
+    fun putString(c: Context, key: String, value: String) =
+        if (key == "api_key" || key.startsWith("search_key_")) Shirakawa.LocalCueWord.auth.SecureStore.putSecret(sp(c), key, value)
+        else sp(c).edit().putString(key, value).apply()
 
     fun backendName(c: Context): String {
         val m = model(c).trim()

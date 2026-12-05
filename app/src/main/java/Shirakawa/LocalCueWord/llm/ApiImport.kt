@@ -104,12 +104,12 @@ object ApiImport {
 
     fun profiles(c: Context): List<ApiProfile> = runCatching {
         val arr = JSONArray(sp(c).getString("api_profiles", "[]"))
-        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { ApiProfile(it.optString("name"), it.optString("url"), it.optString("key"), it.optString("model")) } }
+        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { ApiProfile(it.optString("name"), it.optString("url"), Shirakawa.LocalCueWord.auth.SecureStore.open(it.optString("key")), it.optString("model")) } }
     }.getOrDefault(emptyList())
 
     private fun write(c: Context, list: List<ApiProfile>) {
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("name", it.name).put("url", it.baseUrl).put("key", it.apiKey).put("model", it.model)) }
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("url", it.baseUrl).put("key", Shirakawa.LocalCueWord.auth.SecureStore.seal(it.apiKey)).put("model", it.model)) }
         sp(c).edit().putString("api_profiles", arr.toString()).apply()
     }
 

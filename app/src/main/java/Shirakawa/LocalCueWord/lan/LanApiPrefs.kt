@@ -28,16 +28,16 @@ object LanApiPrefs {
     /** 取口令；没有则自动生成一个并保存。 */
     fun token(context: Context): String {
         val p = prefs(context)
-        val existing = p.getString(KEY_TOKEN, "") ?: ""
+        val existing = Shirakawa.LocalCueWord.auth.SecureStore.getSecret(p, KEY_TOKEN)
         if (existing.isNotEmpty()) return existing
         val fresh = newToken()
-        p.edit().putString(KEY_TOKEN, fresh).apply()
+        Shirakawa.LocalCueWord.auth.SecureStore.putSecret(p, KEY_TOKEN, fresh)
         return fresh
     }
 
     fun regenerateToken(context: Context): String {
         val fresh = newToken()
-        prefs(context).edit().putString(KEY_TOKEN, fresh).apply()
+        Shirakawa.LocalCueWord.auth.SecureStore.putSecret(prefs(context), KEY_TOKEN, fresh)
         return fresh
     }
 

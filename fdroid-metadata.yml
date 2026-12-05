@@ -34,9 +34,6 @@ Builds:
     subdir: app
     gradle:
       - yes
-    prebuild:
-      - sed -i 's/signingConfig = signingConfigs.getByName("fixedRelease")//g' app/build.gradle.kts
-      - sed -i '/signingConfigs/,/^    }/d' app/build.gradle.kts
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags

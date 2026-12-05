@@ -69,11 +69,17 @@ object Backup {
                 val o = JSONObject()
                 for ((k, v) in sp.all) {
                     if (!includeSecrets && isSecretKey(name, k)) continue
+                    if (name == "settings" && k == "lan_api_token") continue // 局域网口令不导出，新设备会重新生成
                     var value: Any? = v
+                    // 本机里是 Keystore 密文，备份里要还原成明文（密文换设备就解不开）
+                    if (value is String && isSecretKey(name, k)) value = Shirakawa.LocalCueWord.auth.SecureStore.open(value)
                     // 接口方案里夹着 Key：不带密钥时把 Key 抹掉
                     if (!includeSecrets && name == "llm_prefs" && k == "api_profiles" && v is String) value = runCatching {
                         val a = JSONArray(v); for (i in 0 until a.length()) a.getJSONObject(i).put("key", ""); a.toString()
                     }.getOrDefault("[]")
+                    else if (includeSecrets && name == "llm_prefs" && k == "api_profiles" && v is String) value = runCatching {
+                        val a = JSONArray(v); for (i in 0 until a.length()) a.getJSONObject(i).let { o -> o.put("key", Shirakawa.LocalCueWord.auth.SecureStore.open(o.optString("key"))) }; a.toString()
+                    }.getOrDefault(v)
                     val e = JSONObject()
                     when (value) {
                         is String -> e.put("t", "s").put("v", value)
@@ -144,6 +150,7 @@ object Backup {
             }
         }
         require(sawManifest) { "不是本应用的备份文件" }
+        Shirakawa.LocalCueWord.auth.SecureStore.migrateAll(c) // 恢复进来的明文密钥马上改写成 Keystore 密文
         return Result(prefs, chats, files, skipped)
     }
 

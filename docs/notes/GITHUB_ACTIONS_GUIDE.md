@@ -11,20 +11,28 @@
 | 推送到 `main` 分支 | 仅编译并上传构建构件（CI 校验，不发布），用于提前发现编译问题 |
 | 在 Actions 页面手动运行（workflow_dispatch） | 仅编译并上传构建构件，不发布 |
 
-## 2. 签名说明（无需配置 Secrets）
+## 2. 签名说明（需要配置 4 个 Secrets）
 
-release 构建类型已绑定项目内的**固定签名**：
+仓库里**不再保存任何 keystore 和密码**。正式版统一使用新密钥 B 签名，凭据放在
+GitHub → Settings → Secrets and variables → Actions：
 
-- 密钥库：`app/chubaichuan-fixed-release.keystore`（已随仓库提交）
-- 别名 / 密码等在 `app/build.gradle.kts` 的 `signingConfigs.fixedRelease` 中写死
+| Secret | 内容 |
+|---|---|
+| `KEYSTORE_BASE64` | keystore 文件的 Base64（`base64 -w0 xxx.p12`） |
+| `KEYSTORE_PASSWORD` | keystore 密码 |
+| `KEY_ALIAS` | 密钥别名 |
+| `KEY_PASSWORD` | 密钥密码 |
 
-因此执行 `./gradlew assembleRelease` 会**直接产出已签名 APK**，**不需要再配置任何 GitHub Secrets**。
-直接推送标签即可触发发布。
+四个都配置后，CI 会把 keystore 解码到临时目录签名，构建结束立即删除。
+**缺任何一个**：只编译验证，不发布 Release（避免发出用错误密钥签名的版本）。
+本地构建可用同名环境变量或 `-PKEYSTORE_FILE=...` 等 Gradle 属性。
 
-> 如果你希望改用 Secrets 注入签名（更安全、不把 keystore 提交进仓库），可以：
-> 1. 把 keystore 转 Base64 后填入 GitHub Secret `SIGNING_KEY`，并填 `ALIAS`、`KEY_STORE_PASSWORD`、`KEY_PASSWORD`；
-> 2. 在 workflow 里加一步把 Base64 解码回 `app/chubaichuan-fixed-release.keystore`，再执行构建。
-> 当前默认配置已经够用，普通使用无需改动。
+### 旧用户升级（旧密钥 A 已废弃）
+
+Android 不允许换签名覆盖安装，所以旧版需先备份再重装：
+1. 旧版：设置 → 连接与数据 → 备份，导出 zip（需要保留 API Key 时勾选“包含密钥”）；
+2. 卸载旧版，安装 B 签名的新版；
+3. 新版：同一位置 → 恢复，选择刚才的 zip。
 
 ## 3. 如何发布一个新版本
 

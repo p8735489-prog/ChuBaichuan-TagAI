@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  网络安全策略：
+  1) 只信任系统根证书，不信任用户安装的 CA（防止被抓包 / 中间人读取 API Key）。
+  2) 已知云端服务强制 HTTPS（平台层面拒绝明文）。
+  3) 其余地址默认仍允许明文，原因：本应用支持局域网里的 llama-server / Ollama（http://192.168.x.x），
+     Android 的 domain-config 不能写网段，没法只放行内网。公网地址的 https 要求由应用代码里的 NetPolicy 强制。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">huggingface.co</domain>
+        <domain includeSubdomains="true">hf-mirror.com</domain>
+        <domain includeSubdomains="true">openai.com</domain>
+        <domain includeSubdomains="true">deepseek.com</domain>
+        <domain includeSubdomains="true">anthropic.com</domain>
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">tavily.com</domain>
+        <domain includeSubdomains="true">brave.com</domain>
+        <domain includeSubdomains="true">exa.ai</domain>
+        <domain includeSubdomains="true">firecrawl.dev</domain>
+        <domain includeSubdomains="true">you.com</domain>
+        <domain includeSubdomains="true">bing.com</domain>
+        <domain includeSubdomains="true">duckduckgo.com</domain>
+        <domain includeSubdomains="true">translated.net</domain>
+        <domain includeSubdomains="true">github.com</domain>
+    </domain-config>
+</network-security-config>
