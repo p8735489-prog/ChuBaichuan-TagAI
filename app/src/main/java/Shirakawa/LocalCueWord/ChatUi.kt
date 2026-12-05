@@ -103,6 +103,7 @@ import Shirakawa.LocalCueWord.llm.MiniJson.asObject
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
 import kotlinx.coroutines.withContext
+import androidx.compose.animation.core.animateFloat
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.combinedClickable
