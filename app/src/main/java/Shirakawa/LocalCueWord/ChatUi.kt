@@ -218,7 +218,7 @@ object LlmPrefs {
     // ── 联网搜索 ──
     fun searchEnabled(c: Context): Boolean = sp(c).getBoolean("web_search", false)
     fun setSearchEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("web_search", v).apply()
-    fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "ddg") ?: "ddg")
+    fun searchProvider(c: Context): SearchProvider = SearchProvider.fromId(sp(c).getString("search_provider", "bing") ?: "bing")
     fun searchKey(c: Context, p: SearchProvider): String = sp(c).getString("search_key_${p.id}", "") ?: ""
     /** api = 应用自己调用搜索服务；official = 用 API 模型厂商自带的搜索 */
     fun searchSource(c: Context): String = if (sp(c).getString("search_source", "api") == "official") "official" else "api"
@@ -724,38 +724,17 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
         }
     }
 
-    // 输入法留白：自己按“输入法顶部 - 底栏高度”算，输入法升高、降低、切换面板（表情/剪贴板/图片）都会跟着变，
-    // 不会出现输入法收起后输入框还悬在半空；切回应用、窗口重新获得焦点时强制刷新一次 insets（部分输入法这时不派发收起事件）
-    val view = androidx.compose.ui.platform.LocalView.current
-    val dens = LocalDensity.current
-    var insetTick by remember { mutableStateOf(0) }
-    DisposableEffect(view) {
-        val l = android.view.ViewTreeObserver.OnWindowFocusChangeListener {
-            androidx.core.view.ViewCompat.requestApplyInsets(view); insetTick++
-        }
-        view.viewTreeObserver.addOnWindowFocusChangeListener(l)
-        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(l) }
-    }
-    // 输入框没有焦点时输入法一定不在为它服务：此时不抬高。离开界面（去相册/切应用）时主动取消焦点，
-    // 这样即使系统漏发“输入法已收起”，回来后输入框也不会悬在半空
-    var inputFocused by remember { mutableStateOf(false) }
+    // 输入法留白用标准 imePadding（上层已 consumeWindowInsets 掉底栏高度，所以不会重复计算）；
+    // 离开界面（去相册选图 / 切应用）时取消焦点，回来后输入框一定回到底部
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) { focusManager.clearFocus(); inputFocused = false }
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { androidx.core.view.ViewCompat.requestApplyInsets(view); insetTick++ }
-        }
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) focusManager.clearFocus() }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    val imePx = WindowInsets.ime.getBottom(dens)
-    val imeShown = remember(insetTick, imePx) {
-        androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) ?: (imePx > 0)
-    }
-    val imeExtra = if (!imeShown || !inputFocused) 0.dp else (with(dens) { imePx.toDp() } - bottomBarHeight).coerceAtLeast(0.dp)
 
-    Column(modifier = modifier.fillMaxSize().padding(bottom = imeExtra)) {
+    Column(modifier = modifier.fillMaxSize().imePadding()) {
         // 顶部：模型胶囊（点开切换本地 GGUF / API）+ 清空
         var showSwitcher by remember { mutableStateOf(false) }
         var showHistory by remember { mutableStateOf(false) }
@@ -783,19 +762,24 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val pillLabel = when (mode) {
+                "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
+                else -> state.loadedModelName ?: tr("配置 API", "Set up API")
+            }
             Surface(
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).clickable(enabled = !state.isGenerating) { showSwitcher = true }
             ) {
-                Text(
-                    text = tr("对话", "Chat") + if (subtitle.isNotBlank()) " · $subtitle" else "",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
+                Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(pillLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.Filled.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            var webOn by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
+            IconButton(onClick = { webOn = !webOn; LlmPrefs.setSearchEnabled(context, webOn) }) {
+                Icon(Icons.Filled.Public, contentDescription = tr("联网搜索", "Web search"),
+                    tint = if (webOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { showHistory = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
@@ -890,16 +874,7 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
             }
         }
 
-        // 输入栏：药丸形底板 + 栏内模型选择器 + 圆形发送按钮（版式与动效改编自 Agora，GPL-3.0）
-        val pillLabel = when (mode) {
-            "gguf" -> File(LlmPrefs.activeGguf(context)).name.removeSuffix(".gguf").ifBlank { tr("选择本地模型", "Pick a local model") }
-            else -> state.loadedModelName ?: tr("配置 API", "Set up API")
-        }
-        // 先量输入法高度，再决定输入框最多能长多高：剩余可视高度的 28%，限制在 48~168dp，避免输入法弹出后输入框把消息区挤没
-        val density = LocalDensity.current
-        val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
-        val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-        val inputMaxHeight = ((screenHeight - imeBottom) * 0.28f).coerceIn(48.dp, 168.dp)
+        // 输入栏：一条药丸 —— 相册键 + 输入 + 发送
         var askImageFor by remember { mutableStateOf<String?>(null) }
         askImageFor?.let { sendText ->
             // 像 Claude 小窗那样：每次发图都问一下用哪种方式识别
@@ -926,49 +901,25 @@ fun ChatTabScreen(modifier: Modifier = Modifier, bottomBarHeight: androidx.compo
                 shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp)
             ) {
-                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp).animateContentSize()) {
+                Row(Modifier.padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.Bottom) {
+                    IconButton(
+                        onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        enabled = !state.isGenerating
+                    ) { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image")) }
                     androidx.compose.foundation.text.BasicTextField(
                         value = input,
                         onValueChange = { input = it },
-                        modifier = Modifier.fillMaxWidth().heightIn(max = inputMaxHeight).onFocusChanged { inputFocused = it.isFocused }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).heightIn(max = 140.dp).padding(vertical = 14.dp),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = 5,
                         decorationBox = { inner ->
                             Box {
-                                if (input.isEmpty()) Text(
-                                    tr("问我：搜 qwen3 的 GGUF 模型…", "Ask: find qwen3 GGUF models…"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (input.isEmpty()) Text(tr("发消息", "Message"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 inner()
                             }
                         }
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            enabled = !state.isGenerating,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = tr("选择图片", "Pick image"), modifier = Modifier.size(22.dp))
-                        }
-                        var webOn by remember { mutableStateOf(LlmPrefs.searchEnabled(context)) }
-                        IconButton(
-                            onClick = { webOn = !webOn; LlmPrefs.setSearchEnabled(context, webOn) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Filled.Public, contentDescription = tr("联网搜索", "Web search"), modifier = Modifier.size(22.dp),
-                                tint = if (webOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        ComposerModelChip(
-                            label = pillLabel,
-                            loading = state.isLoadingModel,
-                            expanded = showSwitcher,
-                            enabled = !state.isGenerating,
-                            onClick = { showSwitcher = true }
-                        )
-                    }
                 }
             }
             ChatSendButton(
@@ -1788,8 +1739,8 @@ private fun WebSearchCard() {
             selected = provider.id,
             onSelect = { provider = SearchProvider.fromId(it); LlmPrefs.putString(context, "search_provider", it) }
         )
-        if (provider == SearchProvider.DDG) {
-            Text(tr("DuckDuckGo 不需要 API Key，直接可用。", "DuckDuckGo needs no API key and works out of the box."),
+        if (provider == SearchProvider.BING || provider == SearchProvider.DDG) {
+            Text(if (provider == SearchProvider.BING) tr("Bing 不需要 API Key，国内可直接使用。", "Bing needs no API key and works out of the box.") else tr("DuckDuckGo 不需要 API Key，直接可用（国内多半连不上）。", "DuckDuckGo needs no API key and works out of the box."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             OutlinedTextField(

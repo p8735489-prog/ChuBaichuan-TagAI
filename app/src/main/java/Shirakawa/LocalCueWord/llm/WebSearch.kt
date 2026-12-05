@@ -9,7 +9,9 @@ import java.net.URLEncoder
 
 /** 支持的联网搜索服务（与 PocketPal 一致）。用户自己填 API Key。 */
 enum class SearchProvider(val id: String, val label: String, val needsKey: Boolean = true) {
-    /** 免 Key：抓 DuckDuckGo 的网页版结果。 */
+    /** 免 Key：抓 cn.bing.com 的网页结果（国内可直接访问，默认）。 */
+    BING("bing", "Bing", false),
+    /** 免 Key：抓 DuckDuckGo 的网页版结果（国内多半连不上）。 */
     DDG("ddg", "DuckDuckGo", false),
     /** Key 可留空：留空时走 You.com 官方免费 MCP 端点（无需注册）；填了 Key 就用 REST 接口。 */
     YOU("you", "You.com", false),
@@ -19,7 +21,7 @@ enum class SearchProvider(val id: String, val label: String, val needsKey: Boole
     FIRECRAWL("firecrawl", "Firecrawl");
 
     companion object {
-        fun fromId(id: String) = values().firstOrNull { it.id == id } ?: DDG
+        fun fromId(id: String) = values().firstOrNull { it.id == id } ?: BING
     }
 }
 
@@ -34,6 +36,7 @@ object WebSearch {
         val q = query.trim().take(400)
         val n = count.coerceIn(1, 10)
         val enc = URLEncoder.encode(q, "UTF-8")
+        if (p == SearchProvider.BING) return bing(q, n)
         if (p == SearchProvider.DDG) return duckDuckGo(q, n)
         if (p == SearchProvider.YOU && key.isBlank()) return youFree(q, n)
         val json = when (p) {
@@ -46,7 +49,7 @@ object WebSearch {
             SearchProvider.BRAVE -> get("https://api.search.brave.com/res/v1/web/search?q=$enc&count=$n",
                 mapOf("X-Subscription-Token" to key, "Accept" to "application/json"))
             SearchProvider.YOU -> get("https://ydc-index.io/v1/search?query=$enc&count=$n", mapOf("X-API-Key" to key))
-            SearchProvider.DDG -> ""
+            SearchProvider.DDG, SearchProvider.BING -> ""
         }
         val root = MiniJson.parse(json).asObject() ?: return emptyList()
         val items: List<Any?> = when (p) {
@@ -54,7 +57,7 @@ object WebSearch {
             SearchProvider.FIRECRAWL -> root["data"].asList()
             SearchProvider.BRAVE -> root["web"].asObject()?.get("results").asList()
             SearchProvider.YOU -> root["results"].asObject()?.get("web").asList() ?: root["hits"].asList()
-            SearchProvider.DDG -> null
+            SearchProvider.DDG, SearchProvider.BING -> null
         } ?: emptyList()
         return items.mapNotNull { it.asObject() }.map { o ->
             SearchHit(
@@ -69,6 +72,33 @@ object WebSearch {
     /** 拼成给模型看的参考资料。 */
     fun toContext(hits: List<SearchHit>): String = hits.withIndex().joinToString("\n") { (i, h) ->
         "[${i + 1}] ${h.title}\n${h.url}\n${h.snippet}"
+    }
+
+    // ── Bing（免 Key）：解析 cn.bing.com 网页结果 ──
+    private fun bing(q: String, n: Int): List<SearchHit> {
+        val url = "https://cn.bing.com/search?q=" + URLEncoder.encode(q, "UTF-8") + "&count=" + (n + 3) + "&setlang=zh-Hans&ensearch=0"
+        val c = URL(url).openConnection() as HttpURLConnection
+        val html = try {
+            c.connectTimeout = TIMEOUT; c.readTimeout = TIMEOUT
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            c.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            check(c.responseCode in 200..299) { "搜索服务返回 HTTP ${c.responseCode}" }
+            c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally { c.disconnect() }
+        val item = Regex("<li class=\"b_algo\".*?</li>", RegexOption.DOT_MATCHES_ALL)
+        val link = Regex("<h2[^>]*>\\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+        val snip = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
+        return item.findAll(html).mapNotNull { m ->
+            val block = m.value
+            val l = link.find(block) ?: return@mapNotNull null
+            var href = l.groupValues[1].replace("&amp;", "&")
+            // 新版 Bing 的链接是 /ck/a?...&u=a1<base64url 的真实地址>
+            Regex("[?&]u=a1([A-Za-z0-9_\\-]+)").find(href)?.let { u ->
+                runCatching { href = String(android.util.Base64.decode(u.groupValues[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING), Charsets.UTF_8) }
+            }
+            if (!href.startsWith("http")) return@mapNotNull null
+            SearchHit(clean(l.groupValues[2]), href, snip.find(block)?.let { clean(it.groupValues[1]) }.orEmpty().take(500))
+        }.take(n).toList()
     }
 
     // ── DuckDuckGo（免 Key）：解析网页版结果 ──
@@ -86,7 +116,7 @@ object WebSearch {
         }.filter { it.url.startsWith("http") }.take(n).toList()
     }
 
-    private fun clean(s: String) = s.replace(Regex("<[^>]+>"), "")
+    private fun clean(s: String) = s.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").trim()
         .replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">")
         .replace(Regex("\\s+"), " ").trim()
 
